@@ -11,6 +11,11 @@ import { makeFixture } from "./make-fixture";
 import { cleanTranslation, isUntranslatedEcho, stripEcho } from "../src/lib/cleanTranslation";
 import { layoutBoxes, overlappingBoxes } from "../src/engine/boxes";
 import type { DocModel } from "../src/engine/types";
+import { bestMatch, dice, fileLikeTitle, pickByTitle } from "../src/lib/titleMatch";
+import { duplicateGroups, foldMeta } from "../src/lib/dupGroups";
+import { detectedTitle, titleMismatch } from "../src/lib/paperTitle";
+import { directUrl } from "../src/lib/server/pdfLink";
+import type { Paper } from "../src/lib/db";
 
 let failures = 0;
 function check(name: string, ok: boolean, detail?: unknown) {
@@ -211,6 +216,7 @@ async function extraFixtures() {
     check(`${f}: no spaces between CJK characters`, cjkSpace === 0, cjkSpace);
     REAL[f]?.(m);
     boxesTest(f, m);
+    titleTest(f, m);
     if (f !== "zh-note.pdf") linesTest(f, m);
     const kinds: Record<string, number> = {};
     for (const id of m.order) kinds[m.sentences[id].kind] = (kinds[m.sentences[id].kind] ?? 0) + 1;
@@ -219,9 +225,75 @@ async function extraFixtures() {
   }
 }
 
+/** Titles, wrong bibliographic matches, duplicates, cloud links. */
+function libraryTest() {
+  console.log("library");
+  const pps = "Proactive Postsales Service: When and Why Does It Pay Off?";
+  check("same title with different punctuation and case matches", dice(pps, "PROACTIVE POSTSALES SERVICE - when and why does it pay off") > 0.9);
+  check("a title with its subtitle matches the short form", bestMatch("Recovery, Work Engagement, and Proactive Behavior", ["Recovery, work engagement, and proactive behavior: A new look at the interface between nonwork and work"]) >= 0.9);
+  // Journal of Marketing 2009, volume 73: two papers start on page 70 (issues 2 and 5).
+  const samePage = [{ t: "Managing Dynamics in a Customer Portfolio" }, { t: pps }];
+  check("two papers on the same first page: the one whose title is printed wins", pickByTitle(samePage, (x) => x.t, [pps])?.t === pps);
+  check("same first page and no title resembles: no match", pickByTitle([samePage[0]], (x) => x.t, [pps]) === null);
+  check("several candidates and nothing to compare: no match", pickByTitle(samePage, (x) => x.t, []) === null);
+  check("a lone candidate without a printed title is accepted", pickByTitle([samePage[1]], (x) => x.t, [])?.t === pps);
+  for (const [t, f, want] of [
+    ["a9330642-Sci-Hub._Proactive_Postsales", "a9330642-Sci-Hub._Proactive_Postsales.pdf", true],
+    ["Microsoft Word - draft3.docx", undefined, true],
+    ["10.1509/jmkg.73.2.70", undefined, true],
+    ["paper.pdf", undefined, true],
+    [pps, "whatever.pdf", false],
+    ["Brand Community", "x.pdf", false],
+  ] as const) check(`file-like title: ${t.slice(0, 30)} → ${want}`, fileLikeTitle(t, f) === want);
+
+  const base: Paper = { id: "", title: "", authors: [], addedAt: 1, updatedAt: 1, rating: 0, note: "", tags: [], hasFile: true };
+  const P = (id: string, patch: Partial<Paper>): Paper => ({ ...base, id, ...patch });
+  const groups = duplicateGroups([
+    P("a", { title: pps, hash: "h1" }),
+    P("b", { title: "Managing Dynamics in a Customer Portfolio", hash: "h1" }), // same file, wrong title
+    P("c", { title: "Brand Community", year: 2001, doi: "10.1086/319618" }),
+    P("d", { title: "Brand community", year: 2001, hasFile: false }), // entry waiting for its PDF
+    P("e", { title: "Building Brand Community", year: 2002 }),
+    P("f", { title: "Brand Community" }), // short title without a year: not enough to call it the same
+    P("g", { title: "Something else entirely about markets", doi: "https://doi.org/10.1086/319618" }), // same DOI written as a link
+    P("x", { title: pps, hash: "h1", deleted: true }),
+  ]).map((g) => g.map((p) => p.id).sort().join(""));
+  check("duplicates: same file, same DOI, same title and year", groups.sort().join(" ") === "ab cdg", groups);
+  const kept = P("k", { title: "Managing Dynamics in a Customer Portfolio", doi: "10.1509/jmkg.73.5.70", openalexId: "W1", metaDone: true, tags: ["a"] });
+  const entry = P("n", { title: pps, doi: "10.1509/jmkg.73.2.70", authors: [{ family: "Challagalla", display: "G. Challagalla" }], year: 2009, hasFile: false, folderId: "f", note: "三足", tags: ["01 三足"], pdfUrl: "u" });
+  const gentle = foldMeta(kept, entry);
+  check("merge keeps a matched paper's title unless the entry is known to be this file", gentle.title === undefined && gentle.folderId === "f" && gentle.note === "三足" && String(gentle.tags) === "a,01 三足");
+  const sure = foldMeta(kept, entry, true);
+  check("merge of an entry's own file corrects a wrong match", sure.title === pps && sure.doi === "10.1509/jmkg.73.2.70" && sure.metaDone === false && "openalexId" in sure && sure.openalexId === undefined);
+
+  const d = (u: string) => directUrl(new URL(u)).toString();
+  const id = "14HYRgdt8srtgeQ-dCQKh8zAASACHy2h6";
+  const want = `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+  check("drive share link → direct download", d(`https://drive.google.com/file/d/${id}/view?usp=sharing`) === want && d(`https://drive.google.com/open?id=${id}`) === want && d(`https://drive.google.com/uc?export=download&id=${id}`) === want);
+  check("other links are left alone", d("https://example.org/a.pdf?x=1") === "https://example.org/a.pdf?x=1" && d("https://www.dropbox.com/s/abc/p.pdf?dl=0").endsWith("dl=1"));
+}
+
+/** The true titles of the local fixtures (only checked when the PDF is present). */
+const TITLES: Record<string, string> = {
+  "pps.pdf": "Proactive Postsales Service: When and Why Does It Pay Off?",
+  "cc.pdf": "Consumer-Company Identification: A Framework for Understanding Consumers' Relationships with Companies",
+  "sonnentag.pdf": "Recovery, Work Engagement, and Proactive Behavior: A New Look at the Interface Between Nonwork and Work",
+};
+function titleTest(name: string, m: DocModel) {
+  const printed = detectedTitle(m, name);
+  const truth = TITLES[name];
+  // A document without a recognisable title (lecture notes, essays) may fall back to its file name.
+  if (!truth) return;
+  check(`${name}: a title is read from the PDF, not the file name (${printed.slice(0, 48)})`, !!printed && !fileLikeTitle(printed, name));
+  check(`${name}: its real title is never judged a wrong match`, !titleMismatch({ title: truth }, m));
+  check(`${name}: the title printed in it resembles the real one`, bestMatch(truth, [printed]) >= 0.6, printed);
+  check(`${name}: another paper's title is caught`, titleMismatch({ title: "Managing Dynamics in a Customer Portfolio" }, m));
+}
+
 async function main() {
   sentencesTest();
   cleanTest();
+  libraryTest();
   await fixtureTest();
   await extraFixtures();
   if (failures) {

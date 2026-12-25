@@ -1,9 +1,24 @@
 "use client";
 import { Star, X } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { create } from "zustand";
+
+/** True when the media query matches (false during server render). */
+export function useMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = matchMedia(query);
+      mq.addEventListener("change", cb);
+      return () => mq.removeEventListener("change", cb);
+    },
+    () => matchMedia(query).matches,
+    () => false,
+  );
+}
+/** Phone-sized screen (the reader and library switch to their compact layout). */
+export const usePhone = () => useMedia("(max-width: 639px)");
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");

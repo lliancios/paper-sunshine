@@ -14,7 +14,7 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { LeftSidebar } from "../LeftSidebar";
 import { RelatedPanel, SavedPanel } from "../WorkPanels";
 import { SunMark } from "../SunMark";
-import { cx, toast } from "../ui";
+import { cx, toast, usePhone } from "../ui";
 import { createHighlight, quickHighlight } from "./actions";
 import { inkUndo } from "./InkLayer";
 import { InkToolbar } from "./InkToolbar";
@@ -24,6 +24,9 @@ import { ExplainPopover, FigurePanel, HighlightPopover, SelectionToolbar, Transl
 import { type ReaderData, ReaderDataProvider, scrollToSentences, useLoadReaderData } from "./ReaderData";
 import { RightPanel, RightRail } from "./RightSidebar";
 import { Toolbar } from "./Toolbar";
+
+/** The view mode a phone last used (this device only). */
+export const PHONE_VIEW = "ps-view-phone";
 
 export function ReaderView({ paperId }: { paperId: string }) {
   const data = useLoadReaderData(paperId);
@@ -106,10 +109,21 @@ function ReaderShell({ data }: { data: ReaderData }) {
   const dataRef = useRef(data);
   dataRef.current = data;
 
+  const phone = usePhone();
   useEffect(() => {
     const w = window.innerWidth;
     if (w < 1280) set({ leftOpen: false }); // iPad: give the pages the room
-    if (w < 900) set({ viewMode: "tgt" }); // phone: translation only
+    if (w < 640) {
+      // Phone: start on the translation with one text column filling the screen;
+      // the view picked last time (對照 / 原文 / 譯文) is remembered on this device.
+      let saved: string | null = null;
+      try {
+        saved = localStorage.getItem(PHONE_VIEW);
+      } catch {
+        /* private mode */
+      }
+      set({ viewMode: saved === "both" || saved === "src" || saved === "tgt" ? saved : "tgt", zoom: "col" });
+    } else if (w < 900) set({ viewMode: "tgt" });
   }, [set]);
 
   // Resume where this paper was last read (on any device), then keep the position saved.
@@ -265,7 +279,7 @@ function ReaderShell({ data }: { data: ReaderData }) {
   }, []);
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className={cx("flex h-dvh overflow-hidden", phone && "flex-col")} data-phone={phone || undefined}>
       {leftOpen && (
         <div className="relative hidden h-full md:block">
           <ErrorBoundary label="左側欄" compact>
@@ -273,15 +287,20 @@ function ReaderShell({ data }: { data: ReaderData }) {
           </ErrorBoundary>
         </div>
       )}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <ErrorBoundary label="工具列" compact>
           <Toolbar />
         </ErrorBoundary>
-        <div className={cx("flex min-h-0 flex-1", bottom ? "flex-col" : "flex-row")}>
+        <div className={cx("flex min-h-0 flex-1", bottom || phone ? "flex-col" : "flex-row")}>
           <div className="relative min-h-0 min-w-0 flex-1">
             <ErrorBoundary label="論文頁面">
               <PagesViewport />
             </ErrorBoundary>
+            {phone && (
+              <div className="pointer-events-none absolute right-2 top-2 z-10 rounded-full bg-black/55 px-2 py-0.5 text-[11px] tabular-nums text-white" data-page-pill>
+                {currentPage + 1} / {data.model.pages.length}
+              </div>
+            )}
             {relatedOpen && (
               <ErrorBoundary label="相關論文" compact>
                 <RelatedPanel paperId={data.paperId} />

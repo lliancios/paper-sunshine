@@ -1,6 +1,6 @@
 # Handoff: continuing Paper Sunshine in Claude Code
 
-Last updated 2026-09-29 (v0.6.3). Read `CLAUDE.md` first; it holds the invariants.
+Last updated 2026-12-25 (v0.7.0). Read `CLAUDE.md` first; it holds the invariants.
 
 ## Where things stand
 
@@ -19,8 +19,11 @@ Deployed on Vercel from `main` (every push deploys; bumping `package.json` versi
 | v0.6.1 | "New version" banner works without Vercel system env vars (build timestamp); production sync wired to Supabase |
 | v0.6.2 | Scanned PDFs render (pdf.js wasm decoders), echoed English stripped from translations (and repaired in stored ones), table cells parsed as separate units (ENGINE_VERSION 3), translated layer covers the real ink on scans, 「補翻」 for missing sentences |
 | v0.6.3 | Translated boxes never overlap (`src/engine/boxes.ts`), scanned pages re-fitted to their ink on first view (`src/lib/inkFit.ts`), drop caps and footnote markers split sentences correctly (ENGINE_VERSION 4), all-pages overlap check |
+| v0.7.0 | Phone layout (reader: 對照/原文/譯文 with stacked panes, column zoom, pinch, bottom tab bar; library: cards, folder chips, bottom nav), responsive library list, title check on bibliographic matches (`titleMatch.ts`, `paperTitle.ts`), duplicate merge (`dupes.ts`), entries that download their own PDF from a link (`Paper.pdfUrl`, `library.ts`) |
 
 ## Open items, in priority order
+
+0. **Owner's requests from 2026-10-22 and 2026-12-25 not shipped yet** (the October work was lost with the cloud workspace before it was pushed; push after every verified piece): mirror-translation PDF download (same pages and layout, English removed from the page, Chinese font embedded; original / translation / side by side, with or without highlights and handwriting, plus a 劃線筆記整理 download); folder ↔ app ↔ Zotero sync tool; GoodNotes-style ink (two-finger tap undo, hold to straighten, marker snaps to text); whiteboard; reading path map (PaperRead-style); Anthropic provider. The owner's thesis reading list (22 papers, folder 碩士論文文獻) was added to the cloud database as entries with `pdfUrl` pointing at their own Drive share links.
 
 1. **Sync is configured in production** (Supabase project `paper-sunshine`, ref `sjrgmvccubhtcakgscbc`, region Asia-Pacific; schema verified; "Confirm email" off; `SUPABASE_URL` and `SUPABASE_ANON_KEY` set in Vercel for Production). Still confirm on the owner's devices: create the account on the computer (設定 → 跨裝置同步 → 建立帳號), then sign in with the same account on iPad and iPhone. If the owner reports an error, ask for the text from 設定 → 跨裝置同步 → 同步診斷. Likely suspects: env vars not redeployed, `schema.sql` not fully run, "Confirm email" still on, iPad running an old cached build (tap the "有新版本" banner or relaunch).
 2. Translation quality (owner's main complaint on 2026-09-27): v0.6.2 fixed the mechanical causes (echoed English, merged table cells, blank scans). If they still see bad translations, get a screenshot plus the paper, and check which model runs translation (設定 → 模型與連線); cheaper models echo and skip more. Tables without a "Table n" caption above them, or set in the body font, still use the paragraph rules.

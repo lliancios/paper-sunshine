@@ -2,6 +2,7 @@ import type { WorkMeta } from "@/lib/apiTypes";
 import { requireAuth } from "@/lib/server/auth";
 import { crossrefSearch, crossrefToMeta } from "@/lib/server/crossref";
 import { dice, findByBiblio, findByTitle, getWork, hasOpenAlex, toMeta } from "@/lib/server/openalex";
+import { pickByTitle } from "@/lib/titleMatch";
 
 export const maxDuration = 60;
 
@@ -35,9 +36,10 @@ export async function POST(req: Request) {
       tried.push("doi: not found");
     }
     if (oaOn && b.issn?.length && b.firstPage) {
-      const w = await findByBiblio({ issn: b.issn, year: b.year, firstPage: b.firstPage, volume: b.volume }).catch((e) => (tried.push(`biblio: ${e}`), null));
+      const ws = await findByBiblio({ issn: b.issn, year: b.year, firstPage: b.firstPage, volume: b.volume }).catch((e) => (tried.push(`biblio: ${e}`), []));
+      const w = pickByTitle(ws, (x) => x.display_name, titles);
       if (w) return done(toMeta(w), "biblio");
-      tried.push("biblio: not found");
+      tried.push(ws.length ? `biblio: ${ws.length} candidate(s), none matches the title` : "biblio: not found");
     }
     if (oaOn) {
       for (const t of titles) {
@@ -49,7 +51,8 @@ export async function POST(req: Request) {
     // Crossref fallback (also works without an OpenAlex key)
     for (const t of titles.length ? titles : [undefined]) {
       const items = await crossrefSearch({ title: t, issn: b.issn?.[0], year: b.year, firstPage: b.firstPage }).catch((e) => (tried.push(`crossref: ${e}`), []));
-      const best = items.find((i) => (t ? dice(t, i.title?.[0] ?? "") >= 0.8 : !!b.firstPage));
+      // Without a title to compare there is no way to tell two papers on the same first page apart.
+      const best = t ? items.find((i) => dice(t, i.title?.[0] ?? "") >= 0.8) : undefined;
       if (best) {
         const viaOa = oaOn ? await getWork({ doi: best.DOI }).catch(() => null) : null;
         return done(viaOa ? toMeta(viaOa) : crossrefToMeta(best), "crossref");

@@ -1,6 +1,7 @@
 // OpenAlex client. Since Feb 2026 every request needs a (free) API key;
 // singleton lookups are free, list/filter calls cost 1 credit, search more.
 import type { WorkMeta } from "../apiTypes";
+import { dice } from "../titleMatch";
 
 const BASE = "https://api.openalex.org";
 const SELECT =
@@ -93,27 +94,15 @@ export async function getWork(idOrDoi: { id?: string; doi?: string }): Promise<O
   return null;
 }
 
-function norm(s: string) {
-  return s.toLowerCase().replace(/[^a-z0-9一-鿿]+/g, " ").trim();
-}
-export function dice(a: string, b: string) {
-  const bi = (s: string) => {
-    const m = new Map<string, number>();
-    for (let i = 0; i < s.length - 1; i++) m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) ?? 0) + 1);
-    return m;
-  };
-  const A = bi(norm(a));
-  const B = bi(norm(b));
-  let inter = 0;
-  let total = 0;
-  for (const [k, v] of A) (inter += Math.min(v, B.get(k) ?? 0)), (total += v);
-  for (const v of B.values()) total += v;
-  return total ? (2 * inter) / total : 0;
-}
+export { dice };
 
-/** Exact lookup by journal ISSN + year + first page (works for PDFs without a printed DOI). */
-export async function findByBiblio(b: { issn: string[]; year?: number; firstPage?: string; volume?: string }): Promise<OAWork | null> {
-  if (!b.issn.length || !b.firstPage) return null;
+/**
+ * Lookup by journal ISSN + year + first page (works for PDFs without a printed
+ * DOI). Several issues of one volume can start on the same page, so this
+ * returns every candidate and the caller checks the title.
+ */
+export async function findByBiblio(b: { issn: string[]; year?: number; firstPage?: string; volume?: string }): Promise<OAWork[]> {
+  if (!b.issn.length || !b.firstPage) return [];
   const filter = [
     `primary_location.source.issn:${b.issn.slice(0, 4).join("|")}`,
     b.year ? `publication_year:${b.year}` : "",
@@ -122,8 +111,8 @@ export async function findByBiblio(b: { issn: string[]; year?: number; firstPage
   ]
     .filter(Boolean)
     .join(",");
-  const r = await oa<{ results: OAWork[] }>("/works", { filter, per_page: "3", select: SELECT });
-  return r.results[0] ?? null;
+  const r = await oa<{ results: OAWork[] }>("/works", { filter, per_page: "8", select: SELECT });
+  return r.results;
 }
 
 export async function findByTitle(title: string): Promise<OAWork | null> {

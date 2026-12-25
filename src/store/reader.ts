@@ -47,7 +47,8 @@ export interface FocusMark {
 
 interface ReaderState {
   viewMode: ViewMode;
-  zoom: number | "fit";
+  /** "fit": whole page width; "col": one text column fills the pane (phones); or an explicit scale. */
+  zoom: number | "fit" | "col";
   scale: number;
   currentPage: number;
   hoverSid: string | null;

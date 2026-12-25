@@ -15,6 +15,11 @@ import { type AppSettings, type JobStage, type Paper, type TransRec, db, resetTr
 import { openPdf } from "./pdf";
 import { getSettings, models } from "./settings";
 import { ensurePaperLocal, syncReady } from "./sync";
+import { mergeInto, normDoi } from "./dupes";
+import { detectedTitle, titleMismatch } from "./paperTitle";
+import { bestMatch, fileLikeTitle } from "./titleMatch";
+
+export { detectedTitle, titleMismatch };
 
 let focus: { paperId: string; page: number } | null = null;
 export function setFocus(paperId: string, page: number) {
@@ -109,29 +114,68 @@ async function sha1(buf: ArrayBuffer): Promise<string> {
     .join("");
 }
 
-/** Imports a PDF, merging into a DOI placeholder when one exists. Returns the paper id. */
-export async function importPdf(
-  file: Blob,
-  fileName: string,
-  opts: { meta?: WorkMeta; folderId?: string | null; extra?: Partial<Paper>; lookup?: boolean } = {},
-): Promise<string> {
+export interface ImportOptions {
+  meta?: WorkMeta;
+  folderId?: string | null;
+  extra?: Partial<Paper>;
+  lookup?: boolean;
+  /** Attach the file to this entry (its own linked PDF), whatever DOI the file prints. */
+  targetId?: string;
+  /** Called instead of creating a second copy when the paper is already in the library. */
+  onExisting?: (p: Paper) => void;
+}
+
+/** Imports a PDF, merging into an entry that is waiting for its file (same DOI or title). Returns the paper id. */
+export async function importPdf(file: Blob, fileName: string, opts: ImportOptions = {}): Promise<string> {
   const buf = await file.arrayBuffer();
   const hash = await sha1(buf);
-  const dup = await db.papers.where("hash").equals(hash).first();
-  if (dup && !dup.deleted) return dup.id;
+  const dup = await db.papers.where("hash").equals(hash).filter((p) => !p.deleted).first();
+  if (dup) {
+    if (opts.targetId && dup.id !== opts.targetId) {
+      // The entry's own PDF is already here under another row: fold the entry into it.
+      const t = await db.papers.get(opts.targetId);
+      if (t && !t.deleted && !t.hasFile) await mergeInto(dup, t, { authoritative: true });
+    } else if (!opts.targetId) opts.onExisting?.(dup);
+    return dup.id;
+  }
 
   const pdf = await openPdf(buf.slice(0));
   const model = await extractDocModel(pdf as unknown as PdfDoc);
   await pdf.loadingTask.destroy();
 
-  const doi = (opts.meta?.doi ?? model.info.doi)?.toLowerCase();
+  const doi = normDoi(opts.meta?.doi ?? model.info.doi);
   let target: Paper | undefined;
-  if (doi) target = await db.papers.where("doi").equals(doi).filter((p) => !p.hasFile && !p.deleted).first();
+  if (opts.targetId) {
+    const t = await db.papers.get(opts.targetId);
+    if (t && !t.deleted && !t.hasFile) target = t;
+  }
+  const all = target ? [] : await db.papers.filter((p) => !p.deleted).toArray();
+  if (!target && doi) {
+    const same = all.filter((p) => normDoi(p.doi) === doi);
+    target = same.find((p) => !p.hasFile);
+    const have = same.find((p) => p.hasFile);
+    if (!target && have) {
+      // One DOI is one paper: another copy of its PDF adds nothing.
+      opts.onExisting?.(have);
+      return have.id;
+    }
+  }
+  const printed = detectedTitle(model, fileName);
+  if (!target && !doi && printed) {
+    // No DOI printed (older or scanned papers): pair with a waiting entry by its title.
+    const waiting = all.filter((p) => !p.hasFile);
+    let bs = 0;
+    for (const p of waiting) {
+      const sc = bestMatch(p.title, [printed, model.info.title, model.info.pdfTitle]);
+      if (sc > bs) (target = p), (bs = sc);
+    }
+    if (bs < 0.85) target = undefined;
+  }
   const now = Date.now();
   const id = target?.id ?? uid();
   const base: Paper = target ?? {
     id,
-    title: opts.meta?.title ?? model.info.title ?? model.info.pdfTitle ?? fileName.replace(/\.pdf$/i, ""),
+    title: opts.meta?.title ?? (printed || fileName.replace(/\.pdf$/i, "")),
     authors: opts.meta?.authors ?? [],
     addedAt: now,
     updatedAt: now,
@@ -144,7 +188,7 @@ export async function importPdf(
   const paper: Paper = {
     ...base,
     ...(opts.meta ? metaPatch(opts.meta) : {}),
-    doi: doi ?? base.doi,
+    doi: base.doi ?? doi,
     hasFile: true,
     fileName,
     fileSize: file.size,
@@ -264,7 +308,7 @@ async function process(paperId: string) {
     paper = (await db.papers.get(paperId))!;
   }
 
-  if (!paper.metaDone || ((paper.metaV ?? 1) < 2 && !paper.openalexId)) {
+  if (!paper.metaDone || ((paper.metaV ?? 1) < 2 && !paper.openalexId) || ((paper.metaV ?? 1) < 3 && titleMismatch(paper, model))) {
     await setJob(paperId, "meta");
     await lookupMeta(paperId, model);
     paper = (await db.papers.get(paperId))!;
@@ -355,20 +399,26 @@ export async function lookupMeta(paperId: string, model: DocModel, doiOverride?:
   const paper = await db.papers.get(paperId);
   if (!paper) return null;
   const h = citationHints(model);
+  // A wrong earlier match left a wrong DOI and title behind: search again from what the PDF prints.
+  const wrong = !doiOverride && paper.metaDone && titleMismatch(paper, model);
   try {
     const { work } = await postJson<{ work: WorkMeta | null }>("/api/scholar/lookup", {
-      doi: doiOverride ?? paper.doi ?? h.doi,
+      doi: doiOverride ?? (wrong ? h.doi : (paper.doi ?? h.doi)),
       titles: h.titles,
-      title: paper.title,
+      title: wrong ? undefined : paper.title,
       issn: h.issn,
       year: h.year,
       volume: h.volume,
       firstPage: h.firstPage,
     });
     const patch: Partial<Paper> = work ? metaPatch(work) : {};
-    if (!work && h.titles[0] && paper.title === paper.fileName?.replace(/\.pdf$/i, "")) patch.title = h.titles[0];
-    await db.papers.update(paperId, { ...patch, metaDone: true, metaV: 2, updatedAt: Date.now() });
-    if (work) {
+    const printed = detectedTitle(model, paper.fileName);
+    if (!work && printed && (wrong || fileLikeTitle(paper.title, paper.fileName))) {
+      patch.title = printed;
+      if (wrong) Object.assign(patch, { authors: [], year: h.year, journal: undefined, volume: h.volume, issue: undefined, firstPage: h.firstPage, lastPage: undefined, doi: h.doi, openalexId: undefined, abstract: undefined, titleZh: undefined });
+    }
+    await db.papers.update(paperId, { ...patch, metaDone: true, metaV: 3, updatedAt: Date.now() });
+    if (work || wrong) {
       // New identity: recompute related papers and citation cards.
       await db.related.delete(paperId);
       await db.refs.delete(paperId);
@@ -376,9 +426,28 @@ export async function lookupMeta(paperId: string, model: DocModel, doiOverride?:
     return work;
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) throw e;
-    await db.papers.update(paperId, { metaDone: true, metaV: 2 });
+    await db.papers.update(paperId, { metaDone: true, metaV: 3 });
     return null;
   }
+}
+
+/**
+ * One-time check of papers matched by an older lookup (which trusted journal,
+ * year and first page alone, so two papers starting on the same page could
+ * swap titles). Only papers whose layout is on this device can be checked.
+ */
+export async function verifyTitles(limit = 40): Promise<number> {
+  const papers = await db.papers.filter((p) => p.hasFile && !p.deleted && (p.metaV ?? 1) < 3).toArray();
+  let fixed = 0;
+  for (const p of papers.slice(0, limit)) {
+    const model = (await db.models.get(p.id))?.model;
+    if (!model) continue;
+    if (titleMismatch(p, model) || fileLikeTitle(p.title, p.fileName)) {
+      await lookupMeta(p.id, model);
+      fixed++;
+    } else await db.papers.update(p.id, { metaV: 3 });
+  }
+  return fixed;
 }
 
 // --------------------------------------------------------------- guide ----

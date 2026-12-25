@@ -115,20 +115,29 @@ export async function aiStream(body: StreamRequest, onText: (full: string) => vo
   return full;
 }
 
-export async function fetchPdfBlob(url: string): Promise<Blob> {
+/**
+ * Downloads a PDF. Publishers that allow it are fetched directly; everything
+ * else (and cloud drive share links, with `viaServer`) goes through our server.
+ */
+export async function fetchPdfBlob(url: string, viaServer = false): Promise<Blob> {
   const isPdf = (b: Blob, head: string) => b.size > 1000 && head.startsWith("%PDF");
   const check = async (b: Blob) => isPdf(b, await b.slice(0, 5).text());
-  try {
-    const direct = await fetch(url, { mode: "cors" });
-    if (direct.ok) {
-      const b = await direct.blob();
-      if (await check(b)) return b;
+  if (!viaServer) {
+    try {
+      const direct = await fetch(url, { mode: "cors" });
+      if (direct.ok) {
+        const b = await direct.blob();
+        if (await check(b)) return b;
+      }
+    } catch {
+      /* CORS blocked, fall back to our proxy */
     }
-  } catch {
-    /* CORS blocked, fall back to our proxy */
   }
   const r = await fetch(`/api/fetch-pdf?url=${encodeURIComponent(url)}`, { headers: headers(false) });
-  if (!r.ok) throw new ApiError(`無法下載 PDF（${r.status}）`, r.status);
+  if (!r.ok) {
+    const why = r.status === 415 ? "連結給的不是 PDF，可能是分享權限不是「知道連結的任何人」" : r.status === 404 || r.status === 502 ? "連結打不開，檔案可能已移動或刪除" : `無法下載 PDF（${r.status}）`;
+    throw new ApiError(why, r.status);
+  }
   const b = await r.blob();
   if (!(await check(b))) throw new ApiError("下載的檔案不是 PDF", 415);
   return b;

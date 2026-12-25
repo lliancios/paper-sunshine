@@ -1,12 +1,15 @@
 "use client";
 import {
   ChevronDown,
+  ChevronLeft,
+  Columns2,
   Download,
   Highlighter,
   Info,
   ListTree,
   Loader2,
   Minus,
+  MoreVertical,
   PanelLeftOpen,
   PenLine,
   Plus,
@@ -15,7 +18,9 @@ import {
   ScrollText,
   Search,
   Settings,
+  StretchHorizontal,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { apaReference, download, inText, printedPage, safeFileName, toMarkdown, toRis } from "@/lib/citation";
 import { db, resetTranslations } from "@/lib/db";
@@ -27,12 +32,93 @@ import { ENGINE_VERSION } from "@/engine/layout";
 import { saveSettings } from "@/lib/settings";
 import { useReader } from "@/store/reader";
 import { useApp } from "../AppFrame";
-import { Button, IconButton, Segmented, copyText, cx, toast } from "../ui";
+import { Button, IconButton, Segmented, copyText, cx, toast, usePhone } from "../ui";
 import { scrollToSentence, useReaderData } from "./ReaderData";
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
+/** View mode names on a phone (short, and "對照" is top/bottom when the phone is upright). */
+const PHONE_VIEWS: { value: "both" | "src" | "tgt"; label: string }[] = [
+  { value: "both", label: "對照" },
+  { value: "src", label: "原文" },
+  { value: "tgt", label: "譯文" },
+];
+
 export function Toolbar() {
+  const phone = usePhone();
+  return phone ? <PhoneToolbar /> : <DesktopToolbar />;
+}
+
+/** Phone: back, the three views, column or whole-page zoom, search, and everything else in one menu. */
+function PhoneToolbar() {
+  const data = useReaderData();
+  const r = useReader();
+  const router = useRouter();
+  const setApp = useApp((s) => s.set);
+  const [menu, setMenu] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const job = data.job;
+  const pick = (v: "both" | "src" | "tgt") => {
+    try {
+      localStorage.setItem("ps-view-phone", v);
+    } catch {
+      /* private mode */
+    }
+    r.set({ viewMode: v });
+  };
+  const item = (label: React.ReactNode, onClick: () => void, on?: boolean) => (
+    <button type="button" onClick={() => (setMenu(false), onClick())} className={cx("flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[15px] active:bg-muted", on && "text-accent-strong")}>
+      {label}
+      {on && <span className="text-xs">開</span>}
+    </button>
+  );
+  return (
+    <div className="relative z-30 flex h-12 shrink-0 items-center gap-1 border-b border-line bg-bg px-1" data-phone-toolbar>
+      <IconButton title="回文獻庫" onClick={() => router.push("/")}>
+        <ChevronLeft size={21} />
+      </IconButton>
+      <Segmented value={r.viewMode} onChange={pick} options={PHONE_VIEWS} className="[&>button]:px-2.5" />
+      <div className="ml-auto flex items-center">
+        {job && job.stage !== "done" && job.stage !== "error" && <Loader2 size={15} className="mr-1 animate-spin text-accent-strong" aria-label="翻譯進行中" />}
+        <IconButton title={r.zoom === "col" ? "顯示整頁" : "放大到欄寬"} active={r.zoom === "col"} onClick={() => r.set({ zoom: r.zoom === "col" ? "fit" : "col" })}>
+          {r.zoom === "col" ? <StretchHorizontal size={18} /> : <Columns2 size={18} />}
+        </IconButton>
+        <IconButton title="搜尋" active={r.searchOpen} onClick={() => r.set({ searchOpen: !r.searchOpen, infoOpen: false })}>
+          <Search size={18} />
+        </IconButton>
+        <IconButton title="更多" active={menu} onClick={() => (setMenu((v) => !v), setExportOpen(false))}>
+          <MoreVertical size={19} />
+        </IconButton>
+      </div>
+      {menu && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
+          <div className="absolute right-1.5 top-12 z-20 w-60 overflow-hidden rounded-2xl border border-line bg-bg py-1 shadow-[var(--shadow)]" data-phone-menu>
+            {item("論文資訊", () => r.set({ infoOpen: !r.infoOpen, searchOpen: false }))}
+            {item("自動高亮", () => r.set({ showAuto: !r.showAuto }), r.showAuto)}
+            {item("圖片說明（框選圖表）", () => r.set({ regionMode: !r.regionMode, figure: null, inkMode: false }), r.regionMode)}
+            {item("手寫", () => (window.getSelection()?.removeAllRanges(), r.set({ inkMode: !r.inkMode, showInk: true, regionMode: false, selection: null, highlightPop: null, hoverSid: null })), r.inkMode)}
+            <div className="my-1 border-t border-line" />
+            {item("下載與匯出…", () => setExportOpen(true))}
+            {item("設定", () => setApp({ settingsOpen: true }))}
+          </div>
+        </>
+      )}
+      {exportOpen && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
+          <div className="absolute right-1.5 top-2 z-20">
+            <ExportMenu onClose={() => setExportOpen(false)} />
+          </div>
+        </>
+      )}
+      {r.infoOpen && <InfoPanel />}
+      {r.searchOpen && <SearchPanel />}
+    </div>
+  );
+}
+
+function DesktopToolbar() {
   const data = useReaderData();
   const r = useReader();
   const setApp = useApp((s) => s.set);
@@ -71,11 +157,12 @@ export function Toolbar() {
 
       <div className="relative ml-1 hidden @min-[560px]:block">
         <button type="button" onClick={() => setZoomOpen((v) => !v)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-line px-2.5 text-sm">
-          {r.zoom === "fit" ? "符合寬度" : `${pct}%`} <ChevronDown size={14} />
+          {r.zoom === "fit" ? "符合寬度" : r.zoom === "col" ? "符合欄寬" : `${pct}%`} <ChevronDown size={14} />
         </button>
         {zoomOpen && (
           <div className="absolute left-0 top-10 w-32 overflow-hidden rounded-xl border border-line bg-bg py-1 text-sm shadow-[var(--shadow)]">
             <MenuBtn onClick={() => (r.set({ zoom: "fit" }), close())}>符合寬度</MenuBtn>
+            <MenuBtn onClick={() => (r.set({ zoom: "col" }), close())}>符合欄寬</MenuBtn>
             {ZOOMS.map((z) => (
               <MenuBtn key={z} onClick={() => (r.set({ zoom: z }), close())}>
                 {Math.round(z * 100)}%

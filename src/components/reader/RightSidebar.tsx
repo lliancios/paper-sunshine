@@ -2,6 +2,8 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   BookMarked,
+  ChevronDown,
+  ChevronUp,
   Gamepad2,
   Highlighter,
   Loader2,
@@ -28,7 +30,7 @@ import { models } from "@/lib/settings";
 import { type RightTab, useReader } from "@/store/reader";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { WorkCard } from "../WorkPanels";
-import { Badge, Button, IconButton, Markdown, Segmented, copyText, cx, relTime, toast } from "../ui";
+import { Badge, Button, IconButton, Markdown, Segmented, copyText, cx, relTime, toast, usePhone } from "../ui";
 import { fullText, overviewText, softDelete } from "./actions";
 import { CitedMarkdown, OnePagerPanel } from "./OnePager";
 import { OutlinePanel } from "./Outline";
@@ -36,16 +38,16 @@ import { HighlightsPanel as AllHighlightsPanel } from "./HighlightsPanel";
 import { paperLines } from "@/lib/pipeline";
 import { hlColor, scrollToSentence, useReaderData } from "./ReaderData";
 
-const RAIL: { key: RightTab; label: string; icon: React.ReactNode }[] = [
-  { key: "onepager", label: "一頁速覽", icon: <ScrollText size={19} /> },
+const RAIL: { key: RightTab; label: string; short?: string; icon: React.ReactNode }[] = [
+  { key: "onepager", label: "一頁速覽", short: "速覽", icon: <ScrollText size={19} /> },
   { key: "outline", label: "目錄", icon: <ListTree size={19} /> },
-  { key: "ai", label: "與 AI 一起", icon: <WandSparkles size={19} /> },
+  { key: "ai", label: "與 AI 一起", short: "問 AI", icon: <WandSparkles size={19} /> },
   { key: "quiz", label: "測驗", icon: <Gamepad2 size={19} /> },
   { key: "highlights", label: "高亮", icon: <Highlighter size={19} /> },
   { key: "explanations", label: "解釋", icon: <Sparkles size={19} /> },
   { key: "comments", label: "評論", icon: <MessageSquare size={19} /> },
   { key: "notes", label: "筆記", icon: <NotebookPen size={19} /> },
-  { key: "citations", label: "引用卡片", icon: <BookMarked size={19} /> },
+  { key: "citations", label: "引用卡片", short: "引用", icon: <BookMarked size={19} /> },
 ];
 
 export function RightRail() {
@@ -58,6 +60,35 @@ export function RightRail() {
     explanations: data.explanations.length,
     comments: data.highlights.filter((h) => h.note).length,
   };
+  const phone = usePhone();
+  // Phone: the rail becomes a bottom tab bar that scrolls sideways.
+  if (phone)
+    return (
+      <div className="flex shrink-0 items-stretch overflow-x-auto border-t border-line bg-bg px-1 pb-[env(safe-area-inset-bottom)]" data-rail="phone">
+        {RAIL.map((r) => (
+          <button
+            key={r.key}
+            type="button"
+            title={r.label}
+            onClick={() => set({ rightTab: tab === r.key ? null : r.key })}
+            className={cx("relative flex h-[3.25rem] min-w-[3.6rem] shrink-0 flex-col items-center justify-center gap-0.5 px-1 text-[10px]", tab === r.key ? "font-medium text-accent-strong" : "text-ink-soft")}
+          >
+            {r.icon}
+            <span className="whitespace-nowrap">{r.short ?? r.label}</span>
+            {!!counts[r.key] && <span className="absolute right-1.5 top-1 min-w-4 rounded-full bg-ink px-1 text-[10px] font-semibold leading-4 text-bg">{counts[r.key]}</span>}
+          </button>
+        ))}
+        <button
+          type="button"
+          title="相關論文"
+          onClick={() => set({ relatedOpen: !useReader.getState().relatedOpen, savedOpen: false, rightTab: null })}
+          className="relative flex h-[3.25rem] min-w-[3.6rem] shrink-0 flex-col items-center justify-center gap-0.5 px-1 text-[10px] text-ink-soft"
+        >
+          <Telescope size={19} />
+          <span className="whitespace-nowrap">相關</span>
+        </button>
+      </div>
+    );
   return (
     <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-l border-line bg-bg py-3">
       {RAIL.map((r) => (
@@ -93,9 +124,11 @@ export function RightRail() {
 
 export function RightPanel() {
   const tab = useReader((s) => s.rightTab);
-  const bottom = useReader((s) => s.sidebarBottom);
+  const phone = usePhone();
+  const bottom = useReader((s) => s.sidebarBottom) || phone;
   const set = useReader((s) => s.set);
   const width = useReader((s) => s.panelWidth);
+  const [tall, setTall] = useState(false);
   if (!tab) return null;
   const label = RAIL.find((r) => r.key === tab)?.label;
   // Drag the left edge to resize (wider is handy for the one-page summary's tables).
@@ -121,8 +154,9 @@ export function RightPanel() {
   };
   return (
     <div
-      className={cx("relative flex shrink-0 flex-col bg-bg", bottom ? "h-[42vh] w-full border-t border-line" : "h-full max-w-[92vw] border-l border-line")}
+      className={cx("relative flex shrink-0 flex-col bg-bg", bottom ? cx("w-full border-t border-line", phone ? (tall ? "h-[82dvh]" : "h-[52dvh]") : "h-[42vh]") : "h-full max-w-[92vw] border-l border-line")}
       style={bottom ? undefined : { width }}
+      data-right-panel
     >
       {!bottom && (
         <div
@@ -133,9 +167,16 @@ export function RightPanel() {
       )}
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
         <div className="font-semibold">{label}</div>
-        <IconButton title="關閉" onClick={() => set({ rightTab: null })}>
-          <X size={17} />
-        </IconButton>
+        <div className="flex items-center">
+          {phone && (
+            <IconButton title={tall ? "縮小面板" : "放大面板"} onClick={() => setTall((v) => !v)}>
+              {tall ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
+            </IconButton>
+          )}
+          <IconButton title="關閉" onClick={() => set({ rightTab: null })}>
+            <X size={17} />
+          </IconButton>
+        </div>
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <ErrorBoundary label={label} compact resetKey={tab}>
@@ -277,7 +318,11 @@ function ChatView() {
       set({ chatDraft: null });
     }
   }, [draft, set]);
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [msgs?.length, streaming]);
+  useEffect(() => {
+    // In a block on purpose: newer browsers return a promise from scrollIntoView,
+    // and an effect must not return one (React would call it as a cleanup).
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [msgs?.length, streaming]);
 
   const send = async () => {
     const text = input.trim();

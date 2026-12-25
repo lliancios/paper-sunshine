@@ -9,11 +9,13 @@ import {
   FolderInput,
   Pencil,
   Info,
+  Layers,
   LayoutGrid,
   Library,
   List,
   Loader2,
   Moon,
+  MoreHorizontal,
   Plus,
   Search,
   Settings,
@@ -21,10 +23,11 @@ import {
   Star,
   Sun,
   Trash2,
+  Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type JobRec, type Paper, db, deletePaper, uid } from "@/lib/db";
 import { addByDoi, importPdf } from "@/lib/pipeline";
 import { saveSettings, useSettings } from "@/lib/settings";
@@ -39,6 +42,8 @@ import { InstallAppButton } from "./InstallApp";
 import { SyncBadge, SyncHint } from "./SyncPanel";
 import { ZoteroDialog } from "./ZoteroDialog";
 import { conclusionOf } from "@/lib/onepagerText";
+import { duplicateGroups, mergeDuplicates } from "@/lib/dupes";
+import { fetchLinkedPdfs, tidyLibrary, useLinked } from "@/lib/library";
 
 const PAGE_SIZE = 20;
 
@@ -64,9 +69,23 @@ export function LibraryView() {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [newFolder, setNewFolder] = useState<string | null>(null);
+  const [merging, setMerging] = useState(false);
+  const [dupHidden, setDupHidden] = useState(false);
 
   const papers = useLiveQuery(() => db.papers.filter((p) => !p.deleted).toArray(), []);
   useLocalFiles();
+  linked = useLinked();
+  // Upkeep: wrong titles, entries waiting for a PDF that is already here, linked PDFs.
+  const waitingKey = useMemo(() => (papers ?? []).filter((p) => !p.hasFile).map((p) => p.id + (p.pdfUrl ? "+" : "")).join(","), [papers]);
+  const authorized = useApp((s) => s.health?.authorized);
+  const loaded = !!papers;
+  useEffect(() => {
+    if (!loaded || authorized === false) return;
+    const t = setTimeout(() => void tidyLibrary(), 1200);
+    return () => clearTimeout(t);
+  }, [waitingKey, loaded, authorized]);
+  const dupGroups = useMemo(() => duplicateGroups(papers ?? []), [papers]);
+  dupIds = useMemo(() => new Set(dupGroups.flat().map((p) => p.id)), [dupGroups]);
   const folders = useLiveQuery(() => db.folders.filter((f) => !f.deleted).toArray(), []);
   const jobs = useLiveQuery(() => db.jobs.toArray(), []);
   const jobMap = useMemo(() => new Map((jobs ?? []).map((j) => [j.paperId, j])), [jobs]);
@@ -98,17 +117,33 @@ export function LibraryView() {
   const onFiles = async (files: FileList | File[] | null, attachTo?: Paper) => {
     const arr = Array.from(files ?? []).filter((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
     if (!arr.length) return;
+    let existing = 0;
+    let failed = 0;
     for (const f of arr) {
       setBusy(f.name);
       try {
-        const id = await importPdf(f, f.name, { folderId });
-        if (attachTo && id !== attachTo.id) toast("PDF 的 DOI 與這筆資料不同，已另外建立一筆");
+        await importPdf(f, f.name, { folderId, targetId: attachTo?.id, onExisting: () => existing++ });
       } catch (e) {
+        failed++;
         toast(`${f.name} 匯入失敗：${e instanceof Error ? e.message : e}`, "error");
       }
     }
     setBusy(null);
-    toast(`已匯入 ${arr.length} 篇，背景翻譯中`);
+    const added = arr.length - existing - failed;
+    if (added > 0) toast(`已匯入 ${added} 篇，背景翻譯中${existing ? `；另有 ${existing} 篇已在文獻庫，沒有重複加入` : ""}`);
+    else if (existing) toast(existing === 1 ? "這篇已在文獻庫" : `這 ${existing} 篇都已在文獻庫`);
+  };
+  const merge = async () => {
+    setMerging(true);
+    try {
+      const r = await mergeDuplicates();
+      toast(r.kept ? `已合併 ${r.merged} 篇。另有 ${r.kept} 篇是不同版本的檔案且各自有劃線，保留不動` : `已合併 ${r.merged} 篇重複的論文，劃線與筆記都保留`);
+      if (r.kept) setDupHidden(true);
+    } catch (e) {
+      toast(`合併失敗：${e instanceof Error ? e.message : e}`, "error");
+    } finally {
+      setMerging(false);
+    }
   };
 
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
@@ -187,13 +222,13 @@ export function LibraryView() {
 
       {/* main */}
       <main className="scroll-thin min-w-0 flex-1 overflow-y-auto bg-bg">
-        <div className="mx-auto max-w-[1200px] px-4 py-6 md:px-8">
+        <div className="@container mx-auto max-w-[1200px] px-4 pb-24 pt-5 md:px-8 md:py-6">
           <SyncHint />
-          <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2.5">
             <div className="flex items-center gap-2 md:hidden">
               <SunMark size={28} />
             </div>
-            <h1 className="text-2xl font-bold">
+            <h1 className="text-xl font-bold md:text-2xl">
               {folder ? (
                 <>
                   <Link href="/" className="text-ink-faint hover:text-ink">
@@ -217,11 +252,11 @@ export function LibraryView() {
                 未讀 {unreadCount}
               </button>
             )}
-            <span title="文獻存在這台裝置；登入同步帳號後會在各裝置之間同步" className="text-ink-faint">
+            <span title="文獻存在這台裝置；登入同步帳號後會在各裝置之間同步" className="hidden text-ink-faint sm:inline">
               <Info size={17} />
             </span>
-            <div className="ml-auto flex items-center gap-2">
-              <div className="inline-flex rounded-xl bg-muted p-1">
+            <div className="flex w-full items-center gap-2 md:ml-auto md:w-auto">
+              <div className="hidden rounded-xl bg-muted p-1 sm:inline-flex">
                 <IconButton title="清單" active={view === "list"} onClick={() => setView("list")}>
                   <List size={17} />
                 </IconButton>
@@ -229,14 +264,14 @@ export function LibraryView() {
                   <LayoutGrid size={17} />
                 </IconButton>
               </div>
-              <label className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5">
-                <Search size={16} className="text-ink-faint" />
+              <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 md:flex-none">
+                <Search size={16} className="shrink-0 text-ink-faint" />
                 <input
                   ref={searchRef}
                   value={query}
                   onChange={(e) => (setQuery(e.target.value), setPage(1))}
                   placeholder="搜尋標題、作者、標籤"
-                  className="w-36 bg-transparent text-sm outline-none md:w-52"
+                  className="min-w-0 flex-1 bg-transparent text-sm outline-none md:w-52 md:flex-none"
                 />
               </label>
               <div className="relative">
@@ -265,9 +300,10 @@ export function LibraryView() {
                   </div>
                 )}
               </div>
-              <div className="relative flex">
-                <button type="button" onClick={() => fileRef.current?.click()} className="rounded-l-lg bg-ink px-4 py-2 text-sm font-medium text-bg hover:opacity-90">
-                  {busy ? "匯入中…" : "上傳論文"}
+              <div className="relative flex shrink-0">
+                <button type="button" title="上傳論文" data-upload onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-l-lg bg-ink px-3 py-2 text-sm font-medium text-bg hover:opacity-90 md:px-4">
+                  {busy ? <Loader2 size={16} className="animate-spin sm:hidden" /> : <Upload size={16} className="sm:hidden" />}
+                  <span className="hidden sm:inline">{busy ? "匯入中…" : "上傳論文"}</span>
                 </button>
                 <button type="button" title="更多" onClick={() => setMenuOpen((v) => !v)} className="rounded-r-lg border-l border-bg/30 bg-ink px-2 text-bg hover:opacity-90">
                   <ChevronDown size={16} />
@@ -281,23 +317,52 @@ export function LibraryView() {
                   </div>
                 )}
               </div>
-              <input ref={fileRef} type="file" accept="application/pdf" multiple className="hidden" onChange={(e) => onFiles(e.target.files)} />
+              <input ref={fileRef} type="file" accept="application/pdf" multiple className="hidden" onChange={(e) => {
+                  // Copy first: clearing the value (so the same file can be chosen again) empties the live list.
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  void onFiles(files);
+                }}
+              />
             </div>
           </div>
+
+          {(folders?.length ?? 0) > 0 && (
+            <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1 md:hidden" data-folder-chips>
+              <Link href="/" className={chip(!folderId)}>
+                全部
+              </Link>
+              {folders!.map((f) => (
+                <Link key={f.id} href={`/?folder=${f.id}`} className={chip(f.id === folderId)}>
+                  {f.name}
+                  <span className="ml-1.5 text-xs opacity-60">{(papers ?? []).filter((p) => p.folderId === f.id).length}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+          {dupGroups.length > 0 && !dupHidden && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200" data-dup-banner>
+              <Layers size={15} className="shrink-0" />
+              <span className="min-w-0 flex-1">有 {dupGroups.length} 組重複的論文（同一份檔案、同一個 DOI，或同標題同年份）。合併後劃線和筆記都會保留。</span>
+              <Button onClick={() => void merge()} disabled={merging}>
+                {merging ? "合併中…" : `合併重複（${dupGroups.reduce((n, g) => n + g.length - 1, 0)}）`}
+              </Button>
+            </div>
+          )}
 
           {papers && !papers.length ? (
             <EmptyState onUpload={() => fileRef.current?.click()} />
           ) : view === "list" ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] text-sm">
+            <div>
+              <table className="w-full table-fixed text-sm">
                 <thead>
                   <tr className="border-y border-line text-left text-ink-soft">
                     <th className="px-3 py-3 font-medium">標題</th>
-                    <th className="w-36 px-3 py-3 font-medium">評分</th>
-                    <th className="w-48 px-3 py-3 font-medium">註釋</th>
-                    <th className="w-48 px-3 py-3 font-medium">標籤</th>
-                    <th className="w-32 px-3 py-3 font-medium">添加時間</th>
-                    <th className="w-10" />
+                    <th className="hidden w-32 px-3 py-3 font-medium @min-[720px]:table-cell">評分</th>
+                    <th className="hidden w-48 px-3 py-3 font-medium @min-[1060px]:table-cell">註釋</th>
+                    <th className="hidden w-40 px-3 py-3 font-medium @min-[900px]:table-cell">標籤</th>
+                    <th className="hidden w-28 px-3 py-3 font-medium @min-[820px]:table-cell">添加時間</th>
+                    <th className="w-16" />
                   </tr>
                 </thead>
                 <tbody>
@@ -310,7 +375,7 @@ export function LibraryView() {
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {shown.map((p) => (
-                <Card key={p.id} p={p} job={jobMap.get(p.id)} update={update} />
+                <Card key={p.id} p={p} job={jobMap.get(p.id)} folders={folders ?? []} update={update} onAttach={(f) => onFiles(f, p)} />
               ))}
             </div>
           )}
@@ -340,7 +405,32 @@ export function LibraryView() {
       )}
       <DoiDialog open={doiOpen} onClose={() => setDoiOpen(false)} />
       <ZoteroDialog open={zoteroOpen} onClose={() => setZoteroOpen(false)} folderId={folderId} />
+      {savedOpen && (
+        <div className="fixed inset-0 z-50 md:hidden">
+          <SavedPanel />
+        </div>
+      )}
+      {/* phone: the left navigation as a bottom bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" data-bottom-nav>
+        <TabBtn icon={<Library size={20} />} label="文獻庫" active={sort === "added"} onClick={() => (setSort("added"), setPage(1), router.push("/"))} />
+        <TabBtn icon={<Clock size={20} />} label="最近" active={sort === "recent"} onClick={() => (setSort("recent"), setPage(1))} />
+        <TabBtn icon={<Plus size={22} />} label="加入" onClick={() => fileRef.current?.click()} />
+        <TabBtn icon={<Star size={20} />} label="已儲存" onClick={() => setReader({ savedOpen: true })} />
+        <TabBtn icon={<Settings size={20} />} label="設定" onClick={() => setApp({ settingsOpen: true })} />
+      </nav>
     </div>
+  );
+}
+
+const chip = (active: boolean) =>
+  cx("inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-sm", active ? "border-transparent bg-ink text-bg" : "border-line text-ink-soft");
+
+function TabBtn({ icon, label, onClick, active }: { icon: React.ReactNode; label: string; onClick: () => void; active?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} className={cx("flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-[11px]", active ? "font-medium text-accent-strong" : "text-ink-soft")}>
+      {icon}
+      {label}
+    </button>
   );
 }
 
@@ -473,6 +563,10 @@ let conclusions = new Map<string, string>();
 
 /** Paper ids whose PDF is stored on this device (others may be waiting in the cloud). */
 let localIds: Set<string> | null = null;
+
+/** Entries downloading their linked PDF, and papers that look like duplicates (both refreshed on each render). */
+let linked: { state: Record<string, string>; error: Record<string, string> } = { state: {}, error: {} };
+let dupIds = new Set<string>();
 function useLocalFiles() {
   const configured = useSync((s) => s.configured);
   const ids = useLiveQuery(async () => (configured ? ((await db.files.toCollection().primaryKeys()) as string[]) : null), [configured]);
@@ -480,7 +574,32 @@ function useLocalFiles() {
 }
 
 function statusOf(p: Paper, job?: JobRec) {
-  if (!p.hasFile) return <Badge tone="amber">需要 PDF</Badge>;
+  if (!p.hasFile) {
+    const st = linked.state[p.id];
+    if (st === "downloading")
+      return (
+        <Badge tone="violet">
+          <Loader2 size={11} className="mr-1 animate-spin" /> 從雲端連結下載中
+        </Badge>
+      );
+    if (st === "waiting") return <Badge>排隊下載</Badge>;
+    if (st === "error")
+      return (
+        <button
+          type="button"
+          title={linked.error[p.id]}
+          onClick={(e) => {
+            e.stopPropagation();
+            void fetchLinkedPdfs(p.id);
+          }}
+        >
+          <Badge tone="red">
+            <AlertCircle size={11} className="mr-1" /> 下載失敗，點此重試
+          </Badge>
+        </button>
+      );
+    return <Badge tone="amber">{p.pdfUrl ? "PDF 待下載" : "需要 PDF"}</Badge>;
+  }
   if (localIds && !localIds.has(p.id)) return <Badge>在雲端，打開時下載</Badge>;
   if (!job) return null;
   if (job.stage === "done") return null;
@@ -501,9 +620,21 @@ function statusOf(p: Paper, job?: JobRec) {
   );
 }
 
+/** "Challagalla, Venkatesh & Kohli · 2009 · Journal of Marketing" */
 function authorLine(p: Paper) {
-  const a = p.authors.slice(0, 3).map((x) => x.family).join(", ") + (p.authors.length > 3 ? " et al." : "");
+  const f = p.authors.map((x) => x.family || x.display).filter(Boolean);
+  const a = f.length <= 1 ? (f[0] ?? "") : f.length <= 3 ? `${f.slice(0, -1).join(", ")} & ${f[f.length - 1]}` : `${f[0]} 等 ${f.length} 人`;
   return [a, p.year, p.journal].filter(Boolean).join(" · ");
+}
+
+function TagList({ tags }: { tags: string[] }) {
+  return (
+    <>
+      {tags.map((t) => (
+        <Badge key={t}>{t}</Badge>
+      ))}
+    </>
+  );
 }
 
 function Row({
@@ -517,11 +648,11 @@ function Row({
   job?: JobRec;
   folders: { id: string; name: string }[];
   update: (id: string, patch: Partial<Paper>) => void;
-  onAttach: (f: FileList | null) => void;
+  onAttach: (f: File[]) => void;
 }) {
   const router = useRouter();
   const attachRef = useRef<HTMLInputElement>(null);
-  const open = () => (p.hasFile ? router.push(readHref(p.id)) : p.doi ? window.open(`https://doi.org/${p.doi}`, "_blank") : attachRef.current?.click());
+  const open = () => (p.hasFile ? router.push(readHref(p.id)) : p.pdfUrl ? void fetchLinkedPdfs(p.id) : p.doi ? window.open(`https://doi.org/${p.doi}`, "_blank") : attachRef.current?.click());
   return (
     <tr
       className="group cursor-pointer border-b border-line hover:bg-soft"
@@ -532,17 +663,17 @@ function Row({
         e.dataTransfer.effectAllowed = "move";
       }}
     >
-      <td className="max-w-0 px-3 py-3">
-        <div className="truncate font-medium">{p.title}</div>
-        {conclusions.get(p.id) && (
-          <div className="mt-0.5 line-clamp-2 whitespace-normal text-xs text-ink-soft" title="一頁速覽的一句話結論">
-            <Lightbulb size={11} className="mr-1 inline text-accent-strong" />
-            {conclusions.get(p.id)}
-          </div>
-        )}
-        <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-faint">
+      <td className="px-3 py-3">
+        <div className="line-clamp-2 font-medium leading-snug" title={p.title} data-title>
+          {p.title}
+        </div>
+        {p.titleZh && <div className="mt-0.5 truncate text-[13px] text-ink-soft">{p.titleZh}</div>}
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           {statusOf(p, job)}
-          <span className="truncate">{authorLine(p)}</span>
+          {dupIds.has(p.id) && <Badge tone="amber">可能重複</Badge>}
+          <span className="min-w-0 truncate text-ink-soft" data-authors>
+            {authorLine(p)}
+          </span>
           {!p.hasFile && (
             <button
               type="button"
@@ -555,31 +686,44 @@ function Row({
               上傳 PDF
             </button>
           )}
-          <input ref={attachRef} type="file" accept="application/pdf" className="hidden" onClick={(e) => e.stopPropagation()} onChange={(e) => onAttach(e.target.files)} />
+          <input ref={attachRef} type="file" accept="application/pdf" className="hidden" onClick={(e) => e.stopPropagation()} onChange={(e) => (onAttach(Array.from(e.target.files ?? [])), (e.target.value = ""))} />
         </div>
+        {conclusions.get(p.id) && (
+          <div className="mt-1 line-clamp-2 whitespace-normal text-xs text-ink-soft" title="一頁速覽的一句話結論">
+            <Lightbulb size={11} className="mr-1 inline text-accent-strong" />
+            {conclusions.get(p.id)}
+          </div>
+        )}
+        {/* note and tags move under the title when their columns do not fit */}
+        {p.note && <div className="mt-1 line-clamp-2 text-xs text-ink-soft @min-[1060px]:hidden">{p.note}</div>}
+        {!!p.tags.length && (
+          <div className="mt-1 flex flex-wrap gap-1 @min-[900px]:hidden">
+            <TagList tags={p.tags} />
+          </div>
+        )}
       </td>
-      <td className="px-3 py-3">
+      <td className="hidden px-3 py-3 @min-[720px]:table-cell">
         <Stars value={p.rating} onChange={(v) => update(p.id, { rating: v })} />
       </td>
-      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-        <InlineEdit value={p.note} placeholder="" onSave={(v) => update(p.id, { note: v })} />
+      <td className="hidden px-3 py-3 @min-[1060px]:table-cell" onClick={(e) => e.stopPropagation()}>
+        <InlineEdit value={p.note} placeholder="" onSave={(v) => update(p.id, { note: v })} wrap />
       </td>
-      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+      <td className="hidden px-3 py-3 @min-[900px]:table-cell" onClick={(e) => e.stopPropagation()}>
         <InlineEdit
           value={p.tags.join(", ")}
           placeholder=""
-          render={p.tags.length ? <div className="flex flex-wrap gap-1">{p.tags.map((t) => <Badge key={t}>{t}</Badge>)}</div> : undefined}
+          render={p.tags.length ? <div className="flex flex-wrap gap-1"><TagList tags={p.tags} /></div> : undefined}
           onSave={(v) => update(p.id, { tags: v.split(/[,，]/).map((t) => t.trim()).filter(Boolean) })}
         />
       </td>
-      <td className="px-3 py-3 text-ink-soft">{new Date(p.addedAt).toLocaleDateString("zh-TW")}</td>
+      <td className="hidden px-3 py-3 text-ink-soft @min-[820px]:table-cell">{new Date(p.addedAt).toLocaleDateString("zh-TW")}</td>
       <td className="px-1 py-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100">
           <FolderMenu p={p} folders={folders} update={update} />
           <button
             type="button"
             title="刪除"
-            className="text-ink-faint hover:text-red-600"
+            className="p-1 text-ink-faint hover:text-red-600"
             onClick={async () => {
               if (confirm(`刪除「${p.title}」？劃線與筆記也會一併刪除。`)) await deletePaper(p.id);
             }}
@@ -592,43 +736,90 @@ function Row({
   );
 }
 
-function Card({ p, job, update }: { p: Paper; job?: JobRec; update: (id: string, patch: Partial<Paper>) => void }) {
+function Card({
+  p,
+  job,
+  folders,
+  update,
+  onAttach,
+}: {
+  p: Paper;
+  job?: JobRec;
+  folders: { id: string; name: string }[];
+  update: (id: string, patch: Partial<Paper>) => void;
+  onAttach: (f: File[]) => void;
+}) {
   const router = useRouter();
+  const attachRef = useRef<HTMLInputElement>(null);
+  const [menu, setMenu] = useState(false);
+  const open = () => (p.hasFile ? router.push(readHref(p.id)) : p.pdfUrl ? void fetchLinkedPdfs(p.id) : p.doi ? window.open(`https://doi.org/${p.doi}`, "_blank") : attachRef.current?.click());
   return (
-    <div
-      className="cursor-pointer rounded-2xl border border-line bg-bg p-4 transition-shadow hover:shadow-md"
-      onClick={() => (p.hasFile ? router.push(readHref(p.id)) : p.doi && window.open(`https://doi.org/${p.doi}`, "_blank"))}
-    >
-      <div className="mb-2 flex items-center justify-between">
-        {statusOf(p, job) ?? <span />}
-        <Stars value={p.rating} onChange={(v) => update(p.id, { rating: v })} size={13} />
+    <div className="relative cursor-pointer rounded-2xl border border-line bg-bg p-4 transition-shadow hover:shadow-md" onClick={open} data-card>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {statusOf(p, job)}
+          {dupIds.has(p.id) && <Badge tone="amber">可能重複</Badge>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <Stars value={p.rating} onChange={(v) => update(p.id, { rating: v })} size={13} />
+          <button type="button" title="更多" className="-mr-1.5 rounded-lg p-1.5 text-ink-faint hover:bg-muted hover:text-ink" onClick={() => setMenu((v) => !v)}>
+            <MoreHorizontal size={17} />
+          </button>
+        </div>
       </div>
-      <div className="line-clamp-3 font-semibold leading-snug">{p.title}</div>
+      <div className="line-clamp-3 font-semibold leading-snug" data-title>
+        {p.title}
+      </div>
+      {p.titleZh && <div className="mt-1 line-clamp-2 text-sm text-ink-soft">{p.titleZh}</div>}
+      <div className="mt-1.5 line-clamp-2 text-xs text-ink-soft" data-authors>
+        {authorLine(p)}
+      </div>
       {conclusions.get(p.id) && (
         <div className="mt-1.5 line-clamp-3 text-xs text-ink-soft">
           <Lightbulb size={11} className="mr-1 inline text-accent-strong" />
           {conclusions.get(p.id)}
         </div>
       )}
-      {p.titleZh && <div className="mt-1 line-clamp-2 text-sm text-ink-soft">{p.titleZh}</div>}
-      <div className="mt-2 truncate text-xs text-ink-faint">{authorLine(p)}</div>
+      {p.note && <div className="mt-1.5 line-clamp-3 rounded-lg bg-soft px-2 py-1.5 text-xs text-ink-soft">{p.note}</div>}
       {!!p.tags.length && (
         <div className="mt-2 flex flex-wrap gap-1">
-          {p.tags.map((t) => (
-            <Badge key={t}>{t}</Badge>
-          ))}
+          <TagList tags={p.tags} />
         </div>
       )}
-      {!p.hasFile && p.doi && (
+      {!p.hasFile && !p.pdfUrl && p.doi && (
         <a href={`https://doi.org/${p.doi}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="mt-2 inline-flex items-center gap-1 text-xs text-accent-strong">
           <ExternalLink size={12} /> 用 VPN 下載
         </a>
+      )}
+      <input ref={attachRef} type="file" accept="application/pdf" className="hidden" onClick={(e) => e.stopPropagation()} onChange={(e) => (onAttach(Array.from(e.target.files ?? [])), (e.target.value = ""))} />
+      {menu && (
+        <div className="absolute right-3 top-11 z-30 w-52 overflow-hidden rounded-xl border border-line bg-bg py-1 text-sm shadow-[var(--shadow)]" onClick={(e) => e.stopPropagation()} onMouseLeave={() => setMenu(false)}>
+          {!p.hasFile && <MenuItem onClick={() => (setMenu(false), attachRef.current?.click())}>上傳這篇的 PDF</MenuItem>}
+          <div className="px-3 pb-0.5 pt-1.5 text-xs text-ink-faint">移到資料夾</div>
+          <MenuItem onClick={() => (update(p.id, { folderId: null }), setMenu(false))}>
+            <span className={cx(!p.folderId && "font-medium")}>（不放資料夾）</span>
+          </MenuItem>
+          {folders.map((f) => (
+            <MenuItem key={f.id} onClick={() => (update(p.id, { folderId: f.id }), setMenu(false))}>
+              <span className={cx("block truncate", p.folderId === f.id && "font-medium text-accent-strong")}>{f.name}</span>
+            </MenuItem>
+          ))}
+          <div className="my-1 border-t border-line" />
+          <MenuItem
+            onClick={async () => {
+              setMenu(false);
+              if (confirm(`刪除「${p.title}」？劃線與筆記也會一併刪除。`)) await deletePaper(p.id);
+            }}
+          >
+            <span className="text-red-600">刪除</span>
+          </MenuItem>
+        </div>
       )}
     </div>
   );
 }
 
-function InlineEdit({ value, onSave, placeholder, render }: { value: string; onSave: (v: string) => void; placeholder: string; render?: React.ReactNode }) {
+function InlineEdit({ value, onSave, placeholder, render, wrap }: { value: string; onSave: (v: string) => void; placeholder: string; render?: React.ReactNode; wrap?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState(value);
   if (editing)
@@ -643,7 +834,7 @@ function InlineEdit({ value, onSave, placeholder, render }: { value: string; onS
       />
     );
   return (
-    <button type="button" className="min-h-7 w-full truncate rounded-md px-1 text-left text-ink-soft hover:bg-muted" onClick={() => (setV(value), setEditing(true))}>
+    <button type="button" title={wrap ? value : undefined} className={cx("min-h-7 w-full rounded-md px-1 text-left text-ink-soft hover:bg-muted", wrap ? "line-clamp-3 text-xs leading-snug" : "truncate")} onClick={() => (setV(value), setEditing(true))}>
       {render ?? (value || placeholder)}
     </button>
   );

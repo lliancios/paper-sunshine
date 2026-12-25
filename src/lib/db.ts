@@ -28,6 +28,8 @@ export interface Paper {
   openalexId?: string;
   abstract?: string;
   oaPdf?: string;
+  /** A link this paper's PDF can be fetched from (e.g. the user's own cloud drive share link). Downloaded automatically when the entry has no file yet. */
+  pdfUrl?: string;
   landing?: string;
   addedAt: number;
   updatedAt: number;
