@@ -655,7 +655,7 @@ function Row({
   const open = () => (p.hasFile ? router.push(readHref(p.id)) : p.pdfUrl ? void fetchLinkedPdfs(p.id) : p.doi ? window.open(`https://doi.org/${p.doi}`, "_blank") : attachRef.current?.click());
   return (
     <tr
-      className="group cursor-pointer border-b border-line hover:bg-soft"
+      className="ps-row group cursor-pointer border-b border-line"
       onClick={open}
       draggable
       onDragStart={(e) => {
@@ -754,7 +754,7 @@ function Card({
   const [menu, setMenu] = useState(false);
   const open = () => (p.hasFile ? router.push(readHref(p.id)) : p.pdfUrl ? void fetchLinkedPdfs(p.id) : p.doi ? window.open(`https://doi.org/${p.doi}`, "_blank") : attachRef.current?.click());
   return (
-    <div className="relative cursor-pointer rounded-2xl border border-line bg-bg p-4 transition-shadow hover:shadow-md" onClick={open} data-card>
+    <div className="ps-card relative cursor-pointer rounded-2xl border border-line bg-bg p-4" onClick={open} data-card>
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {statusOf(p, job)}

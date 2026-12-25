@@ -255,6 +255,8 @@ export interface AppSettings {
   modelTranslate: string;
   modelChat: string;
   hoverStyle: "gray" | "green" | "amber";
+  /** Hover lifts, slides and bounces: follow the system, always on, or kept still. */
+  motion: "auto" | "full" | "calm";
   highlightDensity: "low" | "normal" | "high";
   quickColor: string; // double-click / double-tap highlight colour
   autoOnepager: boolean;

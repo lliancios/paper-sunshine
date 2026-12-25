@@ -1,6 +1,6 @@
 # Handoff: continuing Paper Sunshine in Claude Code
 
-Last updated 2026-12-25 (v0.7.0). Read `CLAUDE.md` first; it holds the invariants.
+Last updated 2026-12-25 (v0.7.1). Read `CLAUDE.md` first; it holds the invariants.
 
 ## Where things stand
 
@@ -20,6 +20,7 @@ Deployed on Vercel from `main` (every push deploys; bumping `package.json` versi
 | v0.6.2 | Scanned PDFs render (pdf.js wasm decoders), echoed English stripped from translations (and repaired in stored ones), table cells parsed as separate units (ENGINE_VERSION 3), translated layer covers the real ink on scans, 「補翻」 for missing sentences |
 | v0.6.3 | Translated boxes never overlap (`src/engine/boxes.ts`), scanned pages re-fitted to their ink on first view (`src/lib/inkFit.ts`), drop caps and footnote markers split sentences correctly (ENGINE_VERSION 4), all-pages overlap check |
 | v0.7.0 | Phone layout (reader: 對照/原文/譯文 with stacked panes, column zoom, pinch, bottom tab bar; library: cards, folder chips, bottom nav), responsive library list, title check on bibliographic matches (`titleMatch.ts`, `paperTitle.ts`), duplicate merge (`dupes.ts`), entries that download their own PDF from a link (`Paper.pdfUrl`, `library.ts`) |
+| v0.7.1 | Motion and relief pass: one light-from-above system in `globals.css` (`--lift-*`, `--sink`, `--groove`, `--ease-*`); sentence hover is a raised strip on both sides (tinted with the highlight colour, with a short trail), new highlights sweep in, buttons/cards/rows lift and press, `Segmented` has a sliding thumb, popovers/dialogs/toasts/sheets ease in; `settings.motion` (auto / full / calm) and `prefers-reduced-motion`. |
 
 ## Open items, in priority order
 

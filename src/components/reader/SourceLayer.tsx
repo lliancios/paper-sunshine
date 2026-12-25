@@ -2,12 +2,12 @@
 // Source (original PDF) side: highlight marks under a transparent, selectable
 // text layer whose spans carry sentence ids and offsets.
 import { Sparkles } from "lucide-react";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { rectsForRange } from "@/engine/geometry";
 import type { Block, Rect } from "@/engine/types";
 import { useReader } from "@/store/reader";
 import { cx } from "../ui";
-import { hlColor, rgba, useReaderData } from "./ReaderData";
+import { hlColor, isFresh, rgba, rgbTriplet, useReaderData } from "./ReaderData";
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 function measure(text: string, px: number): number {
@@ -21,6 +21,8 @@ interface Mark {
   r: Rect;
   style: React.CSSProperties;
   cls?: string;
+  /** Line number within a highlight that was just drawn (staggers the stroke animation). */
+  fresh?: number;
 }
 
 export const SourceLayer = memo(function SourceLayer({ index, scale }: { index: number; scale: number }) {
@@ -70,10 +72,12 @@ function StaticMarks({ index, scale }: { index: number; scale: number }) {
         if (!s || !onPage(range.sid)) continue;
         const mirrored = h.side === "tgt";
         const rects = mirrored ? rectsForRange(s, 0, s.text.length, index) : rectsForRange(s, range.start, range.end, index);
-        for (const r of rects) {
+        const fresh = isFresh(h.createdAt);
+        for (const [line, r] of rects.entries()) {
           out.push({
             r,
             cls: "ps-mark",
+            fresh: fresh ? line : undefined,
             style:
               h.style === "comment"
                 ? { background: rgba(color, 0.18), borderBottom: `2px dotted ${rgba(color, 0.95)}` }
@@ -106,13 +110,14 @@ function StaticMarks({ index, scale }: { index: number; scale: number }) {
       {marks.map((m, i) => (
         <div
           key={i}
-          className={m.cls}
+          className={cx(m.cls, m.fresh !== undefined && "is-new")}
           style={{
             left: m.r[0] * scale - 1,
             top: m.r[1] * scale - 1,
             width: (m.r[2] - m.r[0]) * scale + 2,
             height: (m.r[3] - m.r[1]) * scale + 2,
             ...m.style,
+            ...(m.fresh !== undefined ? ({ "--i": m.fresh } as React.CSSProperties) : null),
           }}
         />
       ))}
@@ -136,8 +141,16 @@ function lineBoxes(rects: Rect[]): Rect[] {
   return out;
 }
 
+interface Strip {
+  sid: string;
+  rects: Rect[];
+  /** "r, g, b" of the highlight on this sentence, if it has one. */
+  tint?: string;
+}
+
 function HoverMarks({ index, scale }: { index: number; scale: number }) {
-  const { model } = useReaderData();
+  const { model, cats, hlBySid, settings, catColor } = useReaderData();
+  const showAuto = useReader((s) => s.showAuto);
   const hoverSid = useReader((s) => s.hoverSid);
   const flash = useReader((s) => s.flash);
   const focus = useReader((s) => s.focus);
@@ -160,12 +173,40 @@ function HoverMarks({ index, scale }: { index: number; scale: number }) {
       return s ? lineBoxes(rectsForRange(s, 0, s.text.length, index)) : [];
     });
   }, [flash, model, index]);
+  // A highlighted sentence rises in its own colour (the user's highlight first, then the auto category).
+  const tint = useMemo(() => {
+    if (!hoverSid || !rects.length) return undefined;
+    const mine = hlBySid.get(hoverSid);
+    if (mine?.length) return rgbTriplet(hlColor(mine[mine.length - 1].color));
+    const cat = showAuto && settings.autoHighlight ? cats.get(hoverSid) : undefined;
+    return cat ? rgbTriplet(catColor(cat)) : undefined;
+  }, [hoverSid, rects, hlBySid, cats, showAuto, settings.autoHighlight, catColor]);
+  // The sentence the pointer just left settles back while the next one rises.
+  const [leaving, setLeaving] = useState<Strip | null>(null);
+  const shown = useRef<Strip | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const was = shown.current;
+    shown.current = hoverSid && rects.length ? { sid: hoverSid, rects, tint } : null;
+    if (!was || was.sid === hoverSid) return;
+    setLeaving(was);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setLeaving(null), 280);
+  }, [hoverSid, rects, tint]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const box = (r: Rect) => ({ left: r[0] * scale - 1, top: r[1] * scale, width: (r[2] - r[0]) * scale + 2, height: (r[3] - r[1]) * scale });
+  const strip = (st: Strip, leavingNow: boolean) =>
+    st.rects.map((r, i) => (
+      <div
+        key={`${leavingNow ? "l" : "h"}${st.sid}-${i}`}
+        className={cx("ps-hover", i === 0 && "is-first", st.tint && "has-hl", leavingNow && "is-leaving")}
+        style={{ ...box(r), "--i": i, ...(st.tint ? { "--hl-rgb": st.tint } : null) } as React.CSSProperties}
+      />
+    ));
   return (
     <div className="ps-marks">
-      {rects.map((r, i) => (
-        <div key={`h${i}`} className={cx("ps-hover", i === 0 && "is-first")} style={box(r)} />
-      ))}
+      {leaving && leaving.sid !== hoverSid && strip(leaving, true)}
+      {hoverSid && strip({ sid: hoverSid, rects, tint }, false)}
       {focusRects.map((r, i) => (
         <div key={`c${focus?.at}-${i}`} className="ps-focus" style={box(r)} />
       ))}

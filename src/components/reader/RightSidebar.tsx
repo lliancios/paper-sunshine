@@ -154,7 +154,7 @@ export function RightPanel() {
   };
   return (
     <div
-      className={cx("relative flex shrink-0 flex-col bg-bg", bottom ? cx("w-full border-t border-line", phone ? (tall ? "h-[82dvh]" : "h-[52dvh]") : "h-[42vh]") : "h-full max-w-[92vw] border-l border-line")}
+      className={cx("relative flex shrink-0 flex-col bg-bg", phone && "ps-sheet", bottom ? cx("w-full border-t border-line", phone ? (tall ? "h-[82dvh]" : "h-[52dvh]") : "h-[42vh]") : "h-full max-w-[92vw] border-l border-line")}
       style={bottom ? undefined : { width }}
       data-right-panel
     >
@@ -178,7 +178,7 @@ export function RightPanel() {
           </IconButton>
         </div>
       </div>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <div key={tab} className="ps-swap scroll-thin min-h-0 flex-1 overflow-y-auto">
         <ErrorBoundary label={label} compact resetKey={tab}>
           {tab === "onepager" && <OnePagerPanel />}
           {tab === "outline" && <OutlinePanel />}

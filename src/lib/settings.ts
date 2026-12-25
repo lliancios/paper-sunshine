@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   modelTranslate: DEFAULT_MODELS.translate,
   modelChat: DEFAULT_MODELS.chat,
   hoverStyle: "gray",
+  motion: "auto",
   highlightDensity: "normal",
   quickColor: "green",
   autoOnepager: true,

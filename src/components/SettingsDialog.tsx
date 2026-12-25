@@ -116,6 +116,17 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
                   ]}
                 />
               </Field>
+              <Field label="動態效果" hint="滑過句子、劃線、按鈕與卡片時的浮起、按壓與滑動動畫。覺得太花或裝置較慢時選「精簡」。">
+                <Segmented
+                  value={draft.motion ?? "auto"}
+                  onChange={(v) => up({ motion: v })}
+                  options={[
+                    { value: "auto", label: "跟隨系統" },
+                    { value: "full", label: "完整" },
+                    { value: "calm", label: "精簡" },
+                  ]}
+                />
+              </Field>
               <Field label="雙擊劃線的顏色" hint="在原文或譯文點兩下（iPad 點兩下），整句直接劃線；之後可在高亮面板改顏色或分類。">
                 <div className="flex gap-2">
                   {HIGHLIGHT_COLORS.map((c) => (

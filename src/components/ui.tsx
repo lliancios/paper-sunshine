@@ -1,6 +1,6 @@
 "use client";
 import { Star, X } from "lucide-react";
-import { type ReactNode, useEffect, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { create } from "zustand";
@@ -47,7 +47,7 @@ export function IconButton({
       disabled={disabled}
       onClick={onClick}
       className={cx(
-        "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg px-1.5 text-ink-soft transition-colors hover:bg-muted hover:text-ink disabled:opacity-40",
+        "ps-key inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg px-1.5 text-ink-soft transition-colors hover:bg-muted hover:text-ink disabled:opacity-40",
         active && "bg-accent-soft text-accent-strong hover:bg-accent-soft hover:text-accent-strong",
         className,
       )}
@@ -81,8 +81,9 @@ export function Button({
       disabled={disabled}
       onClick={onClick}
       className={cx(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50",
-        variant === "primary" && "bg-ink text-bg hover:opacity-90",
+        "ps-btn inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50",
+        variant === "primary" && "is-primary bg-ink text-bg",
+        variant === "ghost" && "is-ghost",
         variant === "default" && "border border-line bg-bg text-ink hover:bg-muted",
         variant === "ghost" && "text-ink-soft hover:bg-muted hover:text-ink",
         variant === "danger" && "border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950",
@@ -115,9 +116,9 @@ export function Modal({
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[100] flex items-start justify-center bg-black/30 p-4 pt-[6vh]" onMouseDown={onClose}>
+    <div className="ps-backdrop fixed inset-0 z-[100] flex items-start justify-center bg-black/30 p-4 pt-[6vh]" onMouseDown={onClose}>
       <div
-        className="flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-bg shadow-[var(--shadow)]"
+        className="ps-pop flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-bg shadow-[var(--shadow)]"
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -144,16 +145,40 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   className?: string;
 }) {
+  // A raised thumb slides under the chosen option. It is measured from the
+  // option itself, so labels of any width work; until then the option draws it.
+  const ref = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const at = options.findIndex((o) => o.value === value);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const b = el.querySelector<HTMLElement>("[aria-pressed='true']");
+      setThumb((t) => {
+        const n = b && b.offsetWidth ? { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight } : null;
+        return n && t && n.x === t.x && n.y === t.y && n.w === t.w && n.h === t.h ? t : n;
+      });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    for (const c of Array.from(el.children)) ro.observe(c);
+    return () => ro.disconnect();
+  }, [at, options.length]);
   return (
-    <div className={cx("inline-flex rounded-xl bg-muted p-1", className)}>
+    <div ref={ref} className={cx("ps-seg-track relative inline-flex rounded-xl bg-muted p-1", className)}>
+      {thumb && <span aria-hidden className="ps-seg-thumb" style={{ width: thumb.w, height: thumb.h, transform: `translate(${thumb.x}px, ${thumb.y}px)` }} />}
       {options.map((o) => (
         <button
           type="button"
           key={o.value}
+          aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            "flex-1 whitespace-nowrap rounded-lg px-3 py-1 text-sm transition-colors",
-            value === o.value ? "bg-bg font-medium text-ink shadow-sm" : "text-ink-soft hover:text-ink",
+            "relative z-[1] flex-1 whitespace-nowrap rounded-lg px-3 py-1 text-sm transition-colors",
+            value === o.value ? cx("font-medium text-ink", !thumb && "bg-bg shadow-sm") : "text-ink-soft hover:text-ink",
           )}
         >
           {o.label}
@@ -167,7 +192,7 @@ export function Stars({ value, onChange, size = 15 }: { value: number; onChange?
   return (
     <div className="inline-flex" onClick={(e) => e.stopPropagation()}>
       {[1, 2, 3, 4, 5].map((n) => (
-        <button type="button" key={n} title={`${n} 星`} onClick={() => onChange?.(n === value ? 0 : n)} className="p-0.5">
+        <button type="button" key={n} title={`${n} 星`} onClick={() => onChange?.(n === value ? 0 : n)} className="ps-star p-0.5">
           <Star size={size} className={n <= value ? "fill-amber-400 text-amber-400" : "text-ink-faint"} strokeWidth={1.5} />
         </button>
       ))}
@@ -227,7 +252,7 @@ export function Toasts() {
         <div
           key={t.id}
           className={cx(
-            "rounded-xl px-4 py-2 text-sm shadow-[var(--shadow)]",
+            "ps-toast rounded-xl px-4 py-2 text-sm",
             t.tone === "error" ? "bg-red-600 text-white" : "bg-ink text-bg",
           )}
         >

@@ -52,6 +52,16 @@ export function rgba(hex: string, a: number) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
+/** "r, g, b" of a hex colour, for CSS variables such as --hl-rgb. */
+export function rgbTriplet(hex: string) {
+  const h = hex.replace("#", "");
+  const n = parseInt(h.length === 3 ? h.replace(/(.)/g, "$1$1") : h, 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+}
+
+/** Highlights drawn within the last moments animate in (see .is-new in globals.css). */
+export const isFresh = (createdAt?: number) => !!createdAt && Date.now() - createdAt < 1500;
+
 /** Loads everything the reader needs; returns null while loading. */
 export function useLoadReaderData(paperId: string): ReaderData | null | "missing" {
   const settings = useSettings();

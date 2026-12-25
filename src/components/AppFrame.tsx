@@ -24,10 +24,13 @@ interface AppState {
 export const useApp = create<AppState>((set) => ({ settingsOpen: false, health: null, newVersion: false, set: (p) => set(p) }));
 
 function useTheme() {
-  const { theme, hoverStyle } = useSettings();
+  const { theme, hoverStyle, motion } = useSettings();
   useEffect(() => {
     document.documentElement.dataset.hover = hoverStyle ?? "gray";
   }, [hoverStyle]);
+  useEffect(() => {
+    document.documentElement.dataset.motion = motion ?? "auto";
+  }, [motion]);
   useEffect(() => {
     try {
       localStorage.setItem("ps-theme", theme);

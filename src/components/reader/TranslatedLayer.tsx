@@ -13,7 +13,7 @@ import type { InkSpan } from "@/lib/pdf";
 import { translateMissing, untranslatedOn } from "@/lib/pipeline";
 import { useReader } from "@/store/reader";
 import { cx, toast } from "../ui";
-import { hlColor, rgba, useReaderData } from "./ReaderData";
+import { hlColor, isFresh, rgba, rgbTriplet, useReaderData } from "./ReaderData";
 
 export const TranslatedLayer = memo(function TranslatedLayer({
   index,
@@ -163,13 +163,15 @@ function TSentence({ sid }: { sid: string }) {
   const display = fallback ? model.sentences[sid]?.text ?? "" : text;
 
   const style = useMemo(() => {
-    const st: React.CSSProperties = {};
-    if (fallback) return { color: "#6b7280", fontStyle: "italic" } as React.CSSProperties;
+    const st: React.CSSProperties & { "--hl-rgb"?: string } = {};
+    let tint = ""; // the colour this sentence is highlighted in: its raised state uses it
+    if (fallback) return { color: "#6b7280", fontStyle: "italic" } as typeof st;
     const hs = hlBySid.get(sid) ?? [];
     const mirrored = hs.filter((h) => h.side === "src");
     if (mirrored.length) {
       const h = mirrored[mirrored.length - 1];
       const c = hlColor(h.color);
+      tint = c;
       st.backgroundColor = rgba(c, h.style === "comment" ? 0.14 : 0.22);
       st.textDecorationLine = "underline";
       st.textDecorationStyle = h.style === "comment" ? "dotted" : "dashed";
@@ -178,6 +180,7 @@ function TSentence({ sid }: { sid: string }) {
       st.textUnderlineOffset = "3px";
     } else if (showAuto && settings.autoHighlight && cats.get(sid)) {
       const c = catColor(cats.get(sid)!);
+      tint = c;
       if (settings.colorScheme === "stroke") {
         st.textDecorationLine = "underline";
         st.textDecorationColor = rgba(c, 0.85);
@@ -194,6 +197,7 @@ function TSentence({ sid }: { sid: string }) {
     }
     st.boxDecorationBreak = "clone";
     st.WebkitBoxDecorationBreak = "clone";
+    if (tint) st["--hl-rgb"] = rgbTriplet(tint);
     return st;
   }, [fallback, hlBySid, exBySid, sid, showAuto, settings, cats, catColor]);
 
@@ -230,6 +234,9 @@ function TSentence({ sid }: { sid: string }) {
     return segs;
   }, [fallback, display, hlBySid, exBySid, sid]);
 
+  // a highlight just drawn on the source side arrives here as a whole sentence: let it bloom in
+  const freshMirror = !fallback && (hlBySid.get(sid) ?? []).some((h) => h.side === "src" && isFresh(h.createdAt));
+
   const spanRef = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = spanRef.current;
@@ -243,14 +250,15 @@ function TSentence({ sid }: { sid: string }) {
     <span
       ref={spanRef}
       data-sent={sid}
-      className={cx("ps-sent", hover && "is-hover", focused && "is-focus")}
+      className={cx("ps-sent", style["--hl-rgb"] && "has-hl", freshMirror && "is-new", hover && "is-hover", focused && "is-focus")}
       style={{ ...style, userSelect: fallback ? "none" : undefined }}
     >
       {segments.map((sg) => {
         const h = sg.hs[sg.hs.length - 1];
-        const segStyle: React.CSSProperties = {};
+        const segStyle: React.CSSProperties & { "--hl-rgb"?: string } = {};
         if (h) {
           const c = hlColor(h.color);
+          segStyle["--hl-rgb"] = rgbTriplet(c);
           segStyle.backgroundColor = rgba(c, h.style === "comment" ? 0.2 : 0.45);
           if (h.style === "comment") {
             segStyle.textDecorationLine = "underline";
@@ -267,7 +275,7 @@ function TSentence({ sid }: { sid: string }) {
           segStyle.textDecorationColor = "rgba(139,92,246,0.9)";
         }
         return (
-          <span key={`${sg.a}-${sg.b}`} data-sid={sid} data-start={sg.a} style={segStyle}>
+          <span key={`${sg.a}-${sg.b}`} data-sid={sid} data-start={sg.a} className={h ? cx("ps-seg", isFresh(h.createdAt) && "is-new") : undefined} style={segStyle}>
             {display.slice(sg.a, sg.b)}
           </span>
         );
