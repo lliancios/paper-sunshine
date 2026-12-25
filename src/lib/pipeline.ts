@@ -17,7 +17,7 @@ import { getSettings, models } from "./settings";
 import { ensurePaperLocal, syncReady } from "./sync";
 import { mergeInto, normDoi } from "./dupes";
 import { detectedTitle, titleMismatch } from "./paperTitle";
-import { bestMatch, fileLikeTitle } from "./titleMatch";
+import { bestMatch, dice, fileLikeTitle } from "./titleMatch";
 
 export { detectedTitle, titleMismatch };
 
@@ -417,6 +417,8 @@ export async function lookupMeta(paperId: string, model: DocModel, doiOverride?:
       patch.title = printed;
       if (wrong) Object.assign(patch, { authors: [], year: h.year, journal: undefined, volume: h.volume, issue: undefined, firstPage: h.firstPage, lastPage: undefined, doi: h.doi, openalexId: undefined, abstract: undefined, titleZh: undefined });
     }
+    // a translated title belongs to the title it was made from
+    if (patch.title && dice(patch.title, paper.title) < 0.8) patch.titleZh = undefined;
     await db.papers.update(paperId, { ...patch, metaDone: true, metaV: 3, updatedAt: Date.now() });
     if (work || wrong) {
       // New identity: recompute related papers and citation cards.

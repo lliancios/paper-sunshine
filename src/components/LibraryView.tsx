@@ -667,7 +667,11 @@ function Row({
         <div className="line-clamp-2 font-medium leading-snug" title={p.title} data-title>
           {p.title}
         </div>
-        {p.titleZh && <div className="mt-0.5 truncate text-[13px] text-ink-soft">{p.titleZh}</div>}
+        {p.titleZh && (
+          <div className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-ink-soft" title={p.titleZh} data-title-zh>
+            {p.titleZh}
+          </div>
+        )}
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           {statusOf(p, job)}
           {dupIds.has(p.id) && <Badge tone="amber">可能重複</Badge>}
@@ -770,7 +774,11 @@ function Card({
       <div className="line-clamp-3 font-semibold leading-snug" data-title>
         {p.title}
       </div>
-      {p.titleZh && <div className="mt-1 line-clamp-2 text-sm text-ink-soft">{p.titleZh}</div>}
+      {p.titleZh && (
+        <div className="mt-1 line-clamp-2 text-sm text-ink-soft" data-title-zh>
+          {p.titleZh}
+        </div>
+      )}
       <div className="mt-1.5 line-clamp-2 text-xs text-ink-soft" data-authors>
         {authorLine(p)}
       </div>

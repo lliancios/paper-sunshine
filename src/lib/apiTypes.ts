@@ -105,7 +105,20 @@ export interface TranslateLinesRequest {
   model?: string;
 }
 
-export type JsonTaskRequest = TranslateRequest | OverviewRequest | GuideRequest | QuizRequest | RerankRequest;
+/** Titles of library entries, translated in one request (entries that have no PDF yet get a translated title this way). */
+export interface TitlesRequest {
+  task: "titles";
+  targetLanguage: string;
+  rolePrompt: string;
+  titles: { id: string; title: string }[];
+  model?: string;
+}
+export interface TitlesResponse {
+  items: { id: string; t: string }[];
+  mock?: boolean;
+}
+
+export type JsonTaskRequest = TranslateRequest | OverviewRequest | GuideRequest | QuizRequest | RerankRequest | TitlesRequest;
 
 export interface StreamRequest {
   task: "explain" | "figure" | "model" | "chat" | "summary" | "onepager";

@@ -5,10 +5,12 @@
 // 3. entries that carry a link to their PDF (`pdfUrl`, e.g. a cloud drive
 //    share link) download it and go through the normal import.
 import { create } from "zustand";
-import { ApiError, fetchPdfBlob } from "./api";
+import { ApiError, fetchPdfBlob, postJson } from "./api";
+import type { TitlesRequest, TitlesResponse } from "./apiTypes";
 import { db } from "./db";
 import { mergePlaceholders } from "./dupes";
 import { importPdf, verifyTitles } from "./pipeline";
+import { getSettings } from "./settings";
 
 export type LinkedState = "waiting" | "downloading" | "error";
 interface Linked {
@@ -97,6 +99,33 @@ export async function fetchLinkedPdfs(only?: string): Promise<number> {
   return done;
 }
 
+const titleTried = new Set<string>();
+
+/**
+ * Gives every entry a title in the reader's language for the list: entries
+ * without a PDF (reading lists, placeholders) never run the guide that
+ * normally provides it. One request for up to 30 titles; each entry is tried
+ * once per session.
+ */
+export async function translateTitles(): Promise<number> {
+  const settings = await getSettings();
+  const cjkTarget = /中文|日本語|한국어|Chinese|Japanese|Korean/i.test(settings.targetLanguage);
+  const all = await db.papers.toArray();
+  const want = all.filter((p) => !p.deleted && !p.titleZh && p.title && !titleTried.has(p.id) && !(cjkTarget && /[\u3400-\u9fff]/.test(p.title))).slice(0, 30);
+  if (!want.length) return 0;
+  for (const p of want) titleTried.add(p.id);
+  const res = await postJson<TitlesResponse>("/api/ai/json", { task: "titles", targetLanguage: settings.targetLanguage, rolePrompt: settings.rolePrompt, titles: want.map((p) => ({ id: p.id, title: p.title })), model: settings.modelTranslate } satisfies TitlesRequest, undefined, 90_000);
+  let n = 0;
+  for (const it of res.items ?? []) {
+    const p = await db.papers.get(it.id);
+    // the guide may have filled it in meanwhile, or the title may have been corrected
+    if (!p || p.deleted || p.titleZh || !it.t) continue;
+    await db.papers.update(it.id, { titleZh: it.t, updatedAt: Date.now() });
+    n++;
+  }
+  return n;
+}
+
 let tidying: Promise<void> | null = null;
 
 /** Runs the three upkeep steps once; calls made while it runs share the same pass. */
@@ -105,6 +134,7 @@ export function tidyLibrary(): Promise<void> {
     try {
       if (navigator.onLine) await verifyTitles().catch(() => 0);
       await mergePlaceholders().catch(() => 0);
+      if (navigator.onLine) await translateTitles().catch(() => 0);
       if (navigator.onLine) await fetchLinkedPdfs().catch(() => 0);
     } finally {
       tidying = null;

@@ -1,4 +1,4 @@
-import type { GuideRequest, OverviewRequest, QuizRequest, RerankRequest, StreamRequest, TranslateLinesRequest, TranslateRequest } from "../apiTypes";
+import type { GuideRequest, OverviewRequest, QuizRequest, RerankRequest, StreamRequest, TitlesRequest, TranslateLinesRequest, TranslateRequest } from "../apiTypes";
 import { S } from "./gemini";
 
 // House style for everything the app writes in Chinese.
@@ -74,7 +74,7 @@ export function guidePrompt(r: GuideRequest) {
     fillLang(r.rolePrompt, r.targetLanguage),
     "-----",
     "輸入是整篇論文，每行是「句子ID<Tab>句子」，標題行以 ## 開頭。輸出 JSON：",
-    "titleZh：論文標題譯名。",
+    "titleZh：論文標題譯名（不要使用破折號）。",
     "summary3：三句話摘要（研究問題、方法、主要發現），每句不超過 60 字。",
     `keywords：8 到 15 個最核心的構念、理論或方法詞：en、${r.targetLanguage}譯名 zh、在本文脈絡中的定義 def（不超過 60 字）。`,
     "glossary：15 到 60 個反覆出現的專有名詞、構念、變數與方法詞（含 keywords）的統一譯名。en 使用原文最常見寫法（保留大小寫與縮寫）。",
@@ -89,6 +89,25 @@ export function guidePrompt(r: GuideRequest) {
     glossary: S.arr(S.obj({ en: S.str(), zh: S.str() })),
     highlights: hlSchema,
   });
+  return { system, user, schema };
+}
+
+// ---------------------------------------------------------------- titles ----
+
+/** Translated titles for the library list. */
+export function titlesPrompt(r: TitlesRequest) {
+  const system = [
+    `你是學術翻譯專家。把輸入的論文標題逐一譯成${r.targetLanguage}，供文獻庫列表顯示。`,
+    "以下是使用者的翻譯規範，術語譯法以它為準：",
+    "-----",
+    fillLang(r.rolePrompt, r.targetLanguage),
+    "-----",
+    '輸入是 JSON：{"titles":[{"id","title"}]}。每一筆都要輸出，id 原樣帶回。',
+    "t：標題譯名，忠實、精簡，像期刊論文的中文標題；副標題用全形冒號接續。專有名詞（品牌、公司、縮寫）保留原文。",
+    "不要使用破折號，不要加書名號、引號或任何說明。只輸出 JSON。",
+  ].join("\n");
+  const user = JSON.stringify({ titles: r.titles });
+  const schema = S.obj({ items: S.arr(S.obj({ id: S.str(), t: S.str() })) });
   return { system, user, schema };
 }
 
@@ -124,7 +143,7 @@ export function overviewPrompt(r: OverviewRequest) {
     fillLang(r.rolePrompt, r.targetLanguage),
     "-----",
     "任務：閱讀論文文字，輸出 JSON：",
-    "titleZh：論文標題的譯名。",
+    "titleZh：論文標題的譯名（不要使用破折號）。",
     "summary3：三句話摘要（研究問題、方法、主要發現），每句不超過 60 字。",
     `keywords：8 到 15 個本文最核心的構念、理論或方法詞，含英文 en、${r.targetLanguage}譯名 zh、在本文脈絡中的定義 def（不超過 60 字）。`,
     "glossary：15 到 60 個本文反覆出現的專有名詞、構念、變數與方法詞（含 keywords），給出全文統一的譯名。en 使用原文最常見的寫法（保留大小寫與縮寫，例如 Proactive postsales service, PPS）。",

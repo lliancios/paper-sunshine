@@ -3,7 +3,7 @@ import { requireAuth } from "@/lib/server/auth";
 import { parseJson } from "@/lib/server/gemini";
 import { DEFAULT_CHAT_MODEL, DEFAULT_TRANSLATE_MODEL, LlmError, canServe, llmErrorPayload, llmGenerate } from "@/lib/server/llm";
 import { mockGuide, mockOverview, mockQuiz, mockTranslate } from "@/lib/server/mock";
-import { guidePrompt, overviewPrompt, quizPrompt, rerankPrompt, translatePrompt } from "@/lib/server/prompts";
+import { guidePrompt, overviewPrompt, quizPrompt, rerankPrompt, titlesPrompt, translatePrompt } from "@/lib/server/prompts";
 
 export const maxDuration = 300;
 
@@ -71,6 +71,18 @@ export async function POST(req: Request) {
         const p = rerankPrompt(body);
         const { text } = await llmGenerate({ ...t, system: p.system, contents: user(p.user), schema: p.schema, json: true, thinking: "low" });
         return Response.json({ items: parseJson<{ items?: RerankItem[] }>(text).items ?? [] });
+      }
+      case "titles": {
+        const titles = (body.titles ?? []).filter((x) => x?.id && x?.title).slice(0, 40);
+        if (!titles.length) return Response.json({ items: [] });
+        if (!canServe(body.model, DEFAULT_TRANSLATE_MODEL)) return Response.json({ items: titles.map((x) => ({ id: x.id, t: `〔示範〕${x.title}` })), mock: true });
+        const p = titlesPrompt({ ...body, titles });
+        const { text } = await llmGenerate({ ...t, system: p.system, contents: user(p.user), schema: p.schema, json: true, thinking: "low" });
+        const parsed = parseJson<{ items?: { id: string; t: string }[] }>(text);
+        const known = new Set(titles.map((x) => x.id));
+        // no long dashes in titles, whatever the model returns
+        const items = (parsed.items ?? []).filter((x) => x && known.has(x.id) && typeof x.t === "string" && x.t.trim()).map((x) => ({ id: x.id, t: x.t.trim().replace(/\s*(?:——|—|--)\s*/g, "：") }));
+        return Response.json({ items });
       }
       default:
         return Response.json({ error: "unknown task" }, { status: 400 });
