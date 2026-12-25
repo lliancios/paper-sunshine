@@ -81,6 +81,17 @@ export function cleanTranslation(src: string, raw: string, targetLanguage: strin
 }
 
 /**
+ * A reference-list entry ("Aaker, David A. (1996), Building Strong Brands. …",
+ * "Crant, J. M. (2000). Proactive behavior …"). These stay in their original
+ * language, so an unchanged copy is the right answer, not a skipped sentence.
+ */
+export function looksLikeReference(src: string): boolean {
+  const t = src.trim();
+  if (!/^[A-Z][\p{L}'’.-]+(?:\s(?:[a-z]{2,3}\s)?[A-Z][\p{L}'’-]+)?,\s+[A-Z]/u.test(t)) return false;
+  return /\((?:19|20)\d{2}[a-z]?\)/.test(t.slice(0, 220)) || /\b(?:19|20)\d{2}[a-z]?[.,;]/.test(t.slice(0, 220));
+}
+
+/**
  * True when a "translation" into a CJK language is just the English source again
  * (the model skipped it). Short strings, numbers and names are left alone.
  */

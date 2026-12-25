@@ -66,6 +66,8 @@ interface ReaderState {
   savedOpen: boolean;
   outlineOpen: boolean;
   infoOpen: boolean;
+  /** The PDF download dialog. */
+  exportOpen: boolean;
   searchOpen: boolean;
   onepagerOpen: boolean;
   inkMode: boolean;
@@ -101,6 +103,7 @@ export const useReader = create<ReaderState>((set) => ({
   savedOpen: false,
   outlineOpen: false,
   infoOpen: false,
+  exportOpen: false,
   searchOpen: false,
   onepagerOpen: false,
   inkMode: false,

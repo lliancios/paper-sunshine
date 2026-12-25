@@ -20,6 +20,9 @@ export function translatePrompt(r: TranslateRequest) {
     "4. kind=heading 或 label 的譯文要簡短，保持標題或圖中標籤的性質；kind=caption 保留 Figure/Table 編號。",
     "5. 句子來自 PDF 抽取，可能有斷字、多餘空白或上下標殘留，請依語意翻譯，不要照抄亂碼。",
     `5b. t 只放${r.targetLanguage}譯文：不要先重抄英文原句，也不要英文與譯文並列（first_terms 的「English（中文）」術語格式除外）。`,
+    "5c. 內文引用（作者，年份）、頁碼、統計符號與數值、變數代號、公式原樣保留，不要翻譯或改寫。",
+    "5d. 參考文獻清單的條目（作者、年份、篇名、期刊、卷期頁碼、DOI）不翻譯，t 原樣輸出原文；作者姓名、機構名稱與網址也原樣保留。",
+    "5e. glossary 沒有列出的研究方法術語用固定譯法：mediator 中介變數、moderator 調節變數、antecedent 前因變數、outcome 結果變數、construct 構念、dimension 構面。",
     r.autoHighlight
       ? `6. c：只對 kind=para 的句子判斷是否為論文關鍵句，分類為 ${cats}；非關鍵句或非 para 句填 "none"。請精選，一頁通常 2 到 6 句，只標真正關鍵、讀者會想劃線的句子。`
       : '6. c 一律填 "none"。',
@@ -102,6 +105,9 @@ export function translateLinesPrompt(r: TranslateLinesRequest) {
     "5. kind=heading 或 label 的譯文要簡短；kind=caption 保留 Figure/Table 編號。",
     "6. 句子來自 PDF 抽取，可能有斷字、多餘空白或上下標殘留，請依語意翻譯。",
     `7. 每一行只放${r.targetLanguage}譯文：不要先重抄英文原句，也不要英文與譯文並列（first_terms 的「English（中文）」術語格式除外）。表格儲存格、條列項目與短標籤同樣要翻譯。`,
+    "8. 內文引用（作者，年份）、頁碼、統計符號與數值、變數代號、公式原樣保留，不要翻譯或改寫。",
+    "9. 參考文獻清單的條目（作者、年份、篇名、期刊、卷期頁碼、DOI）不翻譯，該行原樣輸出原文；作者姓名、機構名稱與網址也原樣保留。這是第 7 條唯一的例外。",
+    "10. glossary 沒有列出的研究方法術語用固定譯法：mediator 中介變數、moderator 調節變數、antecedent 前因變數、outcome 結果變數、construct 構念、dimension 構面。",
   ].join("\n");
   const system = `${fillLang(r.rolePrompt, r.targetLanguage)}\n\n${rules}`;
   const user = JSON.stringify({ paper_title: r.paperTitle ?? "", glossary: r.glossary, blocks: r.blocks });

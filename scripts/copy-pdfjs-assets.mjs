@@ -21,4 +21,10 @@ for (const dir of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
   const src = join(root, dir);
   if (existsSync(src)) cpSync(src, join(out, dir), { recursive: true });
 }
+// HarfBuzz subsetter for the PDF export (cuts the Chinese font down to the glyphs a paper uses).
+try {
+  cpSync(require.resolve("harfbuzzjs/dist/harfbuzz-subset.wasm"), join(out, "harfbuzz-subset.wasm"));
+} catch {
+  console.warn("[copy-pdfjs-assets] harfbuzzjs not installed yet, the PDF export will not find its subsetter");
+}
 console.log("[copy-pdfjs-assets] copied to public/pdfjs");

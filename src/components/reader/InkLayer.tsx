@@ -4,57 +4,12 @@
 // both panes. On iPad, only the Pencil draws by default: stylus touches are
 // claimed with preventDefault while fingers keep scrolling.
 import { useLiveQuery } from "dexie-react-hooks";
-import { getStroke } from "perfect-freehand";
 import { memo, useEffect, useMemo, useRef } from "react";
+import { type InkPoint as Pt, strokeToPath, toPoints } from "@/engine/ink";
 import type { Side } from "@/engine/types";
 import { type InkStroke, db, uid } from "@/lib/db";
 import { useReader } from "@/store/reader";
 import { useReaderData } from "./ReaderData";
-
-// ------------------------------------------------------------- geometry ----
-
-type Pt = [number, number, number];
-
-function toPoints(flat: number[]): Pt[] {
-  const out: Pt[] = [];
-  for (let i = 0; i + 2 < flat.length; i += 3) out.push([flat[i], flat[i + 1], flat[i + 2]]);
-  return out;
-}
-
-/** Mouse and finger report a constant pressure; simulate it from speed instead. */
-function flatPressure(pts: Pt[]) {
-  return pts.every((p) => Math.abs(p[2] - pts[0][2]) < 0.001);
-}
-
-function svgPath(outline: number[][]): string {
-  if (outline.length < 4) return "";
-  const avg = (a: number, b: number) => ((a + b) / 2).toFixed(2);
-  let [a, b, c] = outline;
-  let d = `M${a[0].toFixed(2)},${a[1].toFixed(2)} Q${b[0].toFixed(2)},${b[1].toFixed(2)} ${avg(b[0], c[0])},${avg(b[1], c[1])} T`;
-  for (let i = 2; i < outline.length - 1; i++) {
-    a = outline[i];
-    b = outline[i + 1];
-    d += `${avg(a[0], b[0])},${avg(a[1], b[1])} `;
-  }
-  return d + "Z";
-}
-
-export function strokeToPath(pts: Pt[], tool: InkStroke["tool"], size: number, last = true): string {
-  if (!pts.length) return "";
-  const input = pts.length === 1 ? [pts[0], [pts[0][0] + 0.01, pts[0][1] + 0.01, pts[0][2]] as Pt] : pts;
-  const marker = tool === "marker";
-  const outline = getStroke(input, {
-    size: marker ? size : size * 1.8,
-    thinning: marker ? 0 : 0.6,
-    smoothing: 0.55,
-    streamline: marker ? 0.6 : 0.4,
-    simulatePressure: flatPressure(pts),
-    start: { cap: true, taper: 0 },
-    end: { cap: true, taper: 0 },
-    last,
-  });
-  return svgPath(outline);
-}
 
 const pathCache = new Map<string, string>();
 function cachedPath(s: InkStroke): string {

@@ -10,7 +10,7 @@ import { ENGINE_VERSION } from "@/engine/layout";
 import type { Block, DocModel } from "@/engine/types";
 import { ApiError, aiJson, aiStream, friendlyError, postJson, streamLines } from "./api";
 import type { Guide, Overview, RelatedItem, TranslateBlock, WorkMeta } from "./apiTypes";
-import { cleanTranslation, isUntranslatedEcho, stripEcho } from "./cleanTranslation";
+import { cleanTranslation, isUntranslatedEcho, looksLikeReference, stripEcho } from "./cleanTranslation";
 import { type AppSettings, type JobStage, type Paper, type TransRec, db, resetTranslations, uid } from "./db";
 import { openPdf } from "./pdf";
 import { getSettings, models } from "./settings";
@@ -663,7 +663,7 @@ async function translateBatch(
         const src = model.sentences[m[1]].text;
         const t = cleanTranslation(src, m[2], settings.targetLanguage);
         // An English copy instead of a translation counts as missing and is asked again.
-        if (!t || (!lastTry && isUntranslatedEcho(src, t, settings.targetLanguage))) return;
+        if (!t || (!lastTry && !looksLikeReference(src) && isUntranslatedEcho(src, t, settings.targetLanguage))) return;
         got.set(m[1], t);
         buffer.push({ paperId, sid: m[1], page: model.sentences[m[1]].p, t, c: null });
         if (Date.now() - last > 400) {

@@ -3,12 +3,15 @@
  * IndexedDB, so the worker only has to cache the app shell and static assets.
  *
  * - /_next/static, /pdfjs: cache first (content-hashed or versioned files)
+ * - /fonts: cache first, kept across versions (fonts for the PDF export)
  * - page navigations: network first, cached shell when offline
  * - /api and RSC requests: never cached
  */
 const VERSION = new URL(self.location.href).searchParams.get("v") || "0";
 const STATIC = `ps-static-${VERSION}`;
 const PAGES = `ps-pages-${VERSION}`;
+// The Chinese fonts for the PDF export are large and never change: kept across versions.
+const FONTS = "ps-fonts-1";
 const SHELLS = ["/", "/read"];
 
 self.addEventListener("install", (event) => {
@@ -50,7 +53,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
-      const keep = new Set([STATIC, PAGES]);
+      const keep = new Set([STATIC, PAGES, FONTS]);
       for (const key of await caches.keys()) if (key.startsWith("ps-") && !keep.has(key)) await caches.delete(key);
       await self.clients.claim();
     })(),
@@ -63,8 +66,8 @@ function pageKey(url) {
   return url.pathname;
 }
 
-async function cacheFirst(req) {
-  const cache = await caches.open(STATIC);
+async function cacheFirst(req, name = STATIC) {
+  const cache = await caches.open(name);
   const hit = await cache.match(req, { ignoreSearch: false });
   if (hit) return hit;
   const res = await fetch(req);
@@ -107,6 +110,10 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/")) return;
   if (req.headers.get("RSC") || url.searchParams.has("_rsc")) return;
 
+  if (url.pathname.startsWith("/fonts/")) {
+    event.respondWith(cacheFirst(req, FONTS));
+    return;
+  }
   if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/pdfjs/")) {
     event.respondWith(cacheFirst(req));
     return;

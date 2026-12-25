@@ -8,7 +8,7 @@ import { rectsForRange } from "../src/engine/geometry";
 import { lineOf } from "../src/engine/lines";
 import { buildOutline } from "../src/engine/outline";
 import { makeFixture } from "./make-fixture";
-import { cleanTranslation, isUntranslatedEcho, stripEcho } from "../src/lib/cleanTranslation";
+import { cleanTranslation, isUntranslatedEcho, looksLikeReference, stripEcho } from "../src/lib/cleanTranslation";
 import { layoutBoxes, overlappingBoxes } from "../src/engine/boxes";
 import type { DocModel } from "../src/engine/types";
 import { bestMatch, dice, fileLikeTitle, pickByTitle } from "../src/lib/titleMatch";
@@ -16,6 +16,11 @@ import { duplicateGroups, foldMeta } from "../src/lib/dupGroups";
 import { detectedTitle, titleMismatch } from "../src/lib/paperTitle";
 import { directUrl } from "../src/lib/server/pdfLink";
 import type { Paper } from "../src/lib/db";
+import { type FontInfo, stripText } from "../src/export/content";
+import { exportPdf } from "../src/export/pdf";
+import { createSubsetter } from "../src/export/subset";
+import { atomize, breakLines, fitText } from "../src/export/textLayout";
+import { findLeftovers } from "../src/export/verify";
 
 let failures = 0;
 function check(name: string, ok: boolean, detail?: unknown) {
@@ -52,6 +57,14 @@ function sentencesTest() {
 
 function cleanTest() {
   console.log("cleanTranslation");
+  check(
+    "reference entries are recognised (they stay in the original language)",
+    looksLikeReference("Aaker, David A. (1996), Building Strong Brands. New York: The Free Press.") &&
+      looksLikeReference("Crant, J. M. (2000). Proactive behavior in organizations. Journal of Management, 26(3), 435–462.") &&
+      looksLikeReference("Van der Beek, A. J., & Frings-Dresen, M. H. W. (1999). Work and rest. Ergonomics, 42, 573.") &&
+      !looksLikeReference("In addition, we draw on the study interviews with managers (see Table 4).") &&
+      !looksLikeReference("Recovery, work engagement, and proactive behavior were assessed daily."),
+  );
   const zh = "繁體中文（台灣）";
   const src = "In addition, we draw on the study interviews with managers to develop guidelines for averting the problems identified and note examples of effective implementation (see Table 4).";
   const echo = `${src} 此外，我們藉由本研究對經理人的訪談，發展出用以避免所識別問題的指導原則（參見 Table 4）。`;
@@ -77,6 +90,7 @@ async function fixtureTest() {
   const all = m.order.map((id) => m.sentences[id]);
   const texts = all.map((s) => s.text);
   check("has 3+ pages", m.pages.length >= 3, m.pages.length);
+  await exportTest(path, "two-column.pdf", m);
   check("finds DOI from metadata", m.info.doi === "10.1037/0021-9010.88.3.518", m.info.doi);
   check("guesses title", (m.info.title ?? "").startsWith("Recovery, Work Engagement"), m.info.title);
   check("detects page offset 518", m.info.pageOffset === 518, m.info.pageNumbers);
@@ -218,6 +232,8 @@ async function extraFixtures() {
     boxesTest(f, m);
     titleTest(f, m);
     if (f !== "zh-note.pdf") linesTest(f, m);
+    // born-digital papers: the original text must really leave the page (scans are checked in the browser, where the bitmap is)
+    if (f === "pps.pdf" || f === "sonnentag.pdf") await exportTest(`${dir}/${f}`, f, m);
     const kinds: Record<string, number> = {};
     for (const id of m.order) kinds[m.sentences[id].kind] = (kinds[m.sentences[id].kind] ?? 0) + 1;
     console.log(`  ${f}: ${m.pages.length} pages, ${m.order.length} sentences ${JSON.stringify(kinds)} in ${Date.now() - t0} ms`);
@@ -290,10 +306,105 @@ function titleTest(name: string, m: DocModel) {
   check(`${name}: another paper's title is caught`, titleMismatch({ title: "Managing Dynamics in a Customer Portfolio" }, m));
 }
 
+// ------------------------------------------------------------- export ----
+
+const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 255);
+const text1 = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join("");
+
+function stripTest() {
+  console.log("export: taking text out of a page");
+  const exact: FontInfo = { bytes: 1, exact: true, width: () => 0.5 };
+  const rough: FontInfo = { bytes: 1, exact: false, width: () => 0.5 };
+  const left = (s: { x: number }) => s.x < 100; // remove what starts in the left column
+  // one row drawn with a single TJ across two columns: the left cell goes, the number keeps its place
+  const row = latin1("BT /F1 10 Tf 1 0 0 1 50 700 Tm [(Label)-9000(42)] TJ ET");
+  const a = stripText(row, () => exact, left);
+  const outA = text1(a.bytes);
+  check("a removed string leaves its advance behind", a.removed === 1 && a.kept === 1 && outA.includes("(42)") && !outA.includes("Label") && /\[-2500 -9000 \(42\)\]TJ/.test(outA), outA);
+  // the same with estimated widths: cutting would move the number, so nothing is cut
+  const b = stripText(row, () => rough, left);
+  check("with estimated widths, text that stays is never moved", b.removed === 0 && b.stuck === 1 && text1(b.bytes) === text1(row), text1(b.bytes));
+  // estimated widths are fine when the next string is positioned afresh
+  const lines = latin1("BT /F1 10 Tf 12 TL 1 0 0 1 50 700 Tm (first line) Tj T* (second) ' 1 0 0 1 300 700 Tm (stays) Tj ET");
+  const c = stripText(lines, () => rough, left);
+  const outC = text1(c.bytes);
+  check("lines positioned one by one are removed cleanly", c.removed === 2 && c.kept === 1 && c.stuck === 0 && !outC.includes("first") && !outC.includes("second") && outC.includes("(stays)") && outC.includes("T*"), outC);
+  // an inline image is passed over untouched, even when its data looks like operators
+  const img = latin1("q BI /W 2 /H 2 /BPC 8 /CS /G ID (Tj) EI Q BT /F1 10 Tf 1 0 0 1 50 700 Tm (gone) Tj ET");
+  const d = stripText(img, () => exact, left);
+  check("inline image data is not read as text", d.removed === 1 && text1(d.bytes).includes("ID (Tj) EI"), text1(d.bytes));
+  // q/Q and cm move the text; escapes and hex strings are read
+  const moved = latin1("q 1 0 0 1 200 0 cm BT /F1 10 Tf 1 0 0 1 50 700 Tm (a\\)b) Tj <4142> Tj ET Q");
+  const e = stripText(moved, () => exact, left);
+  check("the current matrix is followed", e.removed === 0 && e.kept === 2);
+}
+
+function layoutTextTest() {
+  console.log("export: setting Chinese text");
+  const adv = (ch: string) => (/[\u2e80-\uffef]/.test(ch) ? 1 : 0.5);
+  const text = "本研究探討主動行為（Proactive Behavior）的角色，結果顯示：恢復與投入有關。";
+  const atoms = atomize(text, adv);
+  const lines = breakLines(atoms, adv, 8);
+  const starts = lines.map((l) => l.atoms[0].text[0]);
+  const ends = lines.map((l) => l.atoms[l.atoms.length - 1].text.slice(-1));
+  check("no line starts with a closing mark", !starts.some((c) => "，。：）、；".includes(c)), starts);
+  check("no line ends with an opening mark", !ends.some((c) => "（「『".includes(c)), ends);
+  check("every character is placed once", lines.flatMap((l) => l.atoms.map((x) => x.text)).join("").replace(/ /g, "") === text.replace(/ /g, ""));
+  check("lines fit the measure (a single long word may stand alone)", lines.every((l) => l.width <= 8 + 1e-6 || l.atoms.length === 1), lines.map((l) => l.width));
+  const fit = fitText(atoms, adv, 80, 30, 10, 1.4);
+  check("type shrinks until the text fits its box", !fit.overflow && fit.size < 10 && fit.lines.length * 1.4 * fit.size <= 30.5, { size: fit.size, lines: fit.lines.length });
+}
+
+const ZH = "本研究探討主動行為在服務型品牌建構歷程中所扮演的角色，並以多層次分析檢驗每日資料。結果顯示，恢復與隔日的工作投入及主動行為之間存在顯著的正向關係。";
+function standIn(model: DocModel): Map<string, string> {
+  const out = new Map<string, string>();
+  model.order.forEach((sid, i) => {
+    const s = model.sentences[sid];
+    const n = Math.max(3, Math.round(s.text.length * 0.5));
+    let t = "";
+    while (t.length < n) t += ZH.slice((i * 13) % ZH.length) + ZH;
+    out.set(sid, t.slice(0, n).replace(/[，。]$/, "") + (s.text.length > 40 ? "。" : ""));
+  });
+  return out;
+}
+
+async function exportTest(path: string, name: string, model: DocModel) {
+  const fontDir = "public/fonts";
+  if (!existsSync(`${fontDir}/NotoSansTC-Regular.ttf`)) return console.log("  (fonts missing, export test skipped)");
+  const pdf = new Uint8Array(readFileSync(path));
+  const subsetter = await createSubsetter(readFileSync("node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm"));
+  const base = {
+    pdf,
+    model,
+    translations: standIn(model),
+    highlights: [],
+    cats: new Map<string, string>(),
+    catColor: () => "#f59e0b",
+    hlColor: () => "#facc15",
+    ink: [],
+    fonts: { regular: new Uint8Array(readFileSync(`${fontDir}/NotoSansTC-Regular.ttf`)), bold: new Uint8Array(readFileSync(`${fontDir}/NotoSansTC-Bold.ttf`)) },
+    subsetter,
+  };
+  const reopen = async (bytes: Uint8Array) => (await getDocument({ data: bytes.slice(), disableFontFace: true, useSystemFonts: false, verbosity: 0 }).promise) as unknown as PdfDoc & { getPage(n: number): Promise<{ getViewport(o: { scale: number }): { width: number; height: number } }> };
+  const tgt = await exportPdf({ ...base, options: { layout: "tgt", mine: false, auto: false, ink: false } });
+  const doc = await reopen(tgt.bytes);
+  const left = await findLeftovers(doc, tgt.report);
+  check(`${name}: mirror export keeps the page count (${tgt.report.translated} blocks set in Chinese)`, doc.numPages === model.pages.length && tgt.report.translated > 0);
+  check(`${name}: no original text is left where a translation was set`, left.length === 0, left.slice(0, 4));
+  check(`${name}: nothing runs out of its box`, tgt.report.overflow === 0, tgt.report.overflow);
+  check(`${name}: every character has a glyph`, tgt.report.missingGlyphs.length === 0, tgt.report.missingGlyphs);
+  const both = await exportPdf({ ...base, options: { layout: "both", mine: false, auto: false, ink: false, pages: [0] } });
+  const bdoc = await reopen(both.bytes);
+  const vp = (await bdoc.getPage(1)).getViewport({ scale: 1 });
+  check(`${name}: side by side page is two pages wide`, bdoc.numPages === 1 && Math.abs(vp.width - (model.pages[0].w * 2 + 8)) < 1.5 && Math.abs(vp.height - model.pages[0].h) < 1.5, vp);
+}
+
 async function main() {
   sentencesTest();
   cleanTest();
   libraryTest();
+  stripTest();
+  layoutTextTest();
   await fixtureTest();
   await extraFixtures();
   if (failures) {

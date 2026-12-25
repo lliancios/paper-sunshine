@@ -11,6 +11,7 @@ import { enqueue, repairTranslations } from "@/lib/pipeline";
 import { caretAt, clearSelection, readSelection } from "@/lib/selection";
 import { useReader } from "@/store/reader";
 import { ErrorBoundary } from "../ErrorBoundary";
+import { ExportDialog } from "./ExportDialog";
 import { LeftSidebar } from "../LeftSidebar";
 import { RelatedPanel, SavedPanel } from "../WorkPanels";
 import { SunMark } from "../SunMark";
@@ -318,6 +319,9 @@ function ReaderShell({ data }: { data: ReaderData }) {
       <RightRail />
       <ErrorBoundary silent label="選取工具列">
         <SelectionToolbar />
+      </ErrorBoundary>
+      <ErrorBoundary label="下載 PDF" compact>
+        <ExportDialog />
       </ErrorBoundary>
       <ErrorBoundary silent label="劃線視窗">
         <HighlightPopover />

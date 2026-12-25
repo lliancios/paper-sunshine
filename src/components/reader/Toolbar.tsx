@@ -589,7 +589,17 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
   const translations = new Map([...data.trans].map(([k, v]) => [k, v.t]));
   const notes = async () => (await db.notes.get(p.id))?.text ?? "";
   return (
-    <div className="absolute right-0 top-10 w-60 whitespace-normal overflow-hidden rounded-xl border border-line bg-bg py-1 text-sm shadow-[var(--shadow)]">
+    <div className="ps-pop absolute right-0 top-10 w-60 whitespace-normal overflow-hidden rounded-xl border border-line bg-bg py-1 text-sm shadow-[var(--shadow)]" data-export-menu>
+      <MenuBtn
+        onClick={() => {
+          useReader.getState().set({ exportOpen: true });
+          onClose();
+        }}
+      >
+        <span className="font-medium">下載 PDF…</span>
+        <span className="block text-xs text-ink-soft">譯文、左右對照或原文，可含劃線、手寫與筆記</span>
+      </MenuBtn>
+      <div className="my-1 border-t border-line" />
       {p.zotero && (
         <MenuBtn
           onClick={async () => {
