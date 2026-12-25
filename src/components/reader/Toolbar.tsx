@@ -23,7 +23,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { apaReference, download, inText, printedPage, safeFileName, toMarkdown, toRis } from "@/lib/citation";
-import { db, resetTranslations } from "@/lib/db";
+import { db, resetPageTranslation, resetTranslations } from "@/lib/db";
 import { COLOR_SCHEMES } from "@/lib/defaults";
 import { enqueue, lookupMeta, refreshRelated, regenerateHighlights, unpause } from "@/lib/pipeline";
 import { friendlyError } from "@/lib/api";
@@ -535,6 +535,19 @@ function InfoPanel() {
               用新版解析重跑
             </Button>
           )}
+          <Button
+            className="text-xs"
+            data-retranslate-page
+            onClick={async () => {
+              const page = useReader.getState().currentPage;
+              if (!confirm(`重新翻譯第 ${page + 1} 頁？只重跑這一頁，其他頁不動。你的劃線與筆記會保留。`)) return;
+              await resetPageTranslation(p.id, page);
+              enqueue(p.id, true);
+              toast(`第 ${page + 1} 頁重新翻譯中`);
+            }}
+          >
+            重新翻譯這一頁
+          </Button>
           <Button
             variant="danger"
             className="text-xs"

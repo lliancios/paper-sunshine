@@ -126,6 +126,7 @@ export function translateLinesPrompt(r: TranslateLinesRequest) {
     `7. 每一行只放${r.targetLanguage}譯文：不要先重抄英文原句，也不要英文與譯文並列（first_terms 的「English（中文）」術語格式除外）。表格儲存格、條列項目與短標籤同樣要翻譯。`,
     "8. 內文引用（作者，年份）、頁碼、統計符號與數值、變數代號、公式原樣保留，不要翻譯或改寫。",
     "9. 參考文獻清單的條目（作者、年份、篇名、期刊、卷期頁碼、DOI）不翻譯，該行原樣輸出原文；作者姓名、機構名稱與網址也原樣保留。這是第 7 條唯一的例外。",
+    "11. 圖表裡的短標籤（kind 為 label、heading、caption，例如流程圖的節點名稱、圖例、欄名）只輸出譯名：不要保留英文原文，也不要用「English（中文）」格式，即使該詞在 first_terms 裡。譯名要短，放得進原本的位置。",
     "10. glossary 沒有列出的研究方法術語用固定譯法：mediator 中介變數、moderator 調節變數、antecedent 前因變數、outcome 結果變數、construct 構念、dimension 構面。",
   ].join("\n");
   const system = `${fillLang(r.rolePrompt, r.targetLanguage)}\n\n${rules}`;

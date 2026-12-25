@@ -374,6 +374,18 @@ export async function purgePaperData(id: string) {
   });
 }
 
+/** Clears the translation of one page so only that page is translated again. */
+export async function resetPageTranslation(id: string, page: number) {
+  // other devices replace their copy of this paper's translations with ours
+  await db.syncState.put({ key: `epoch:${id}`, value: Date.now() });
+  await db.transaction("rw", [db.translations, db.pageStatus, db.jobs, db.autohl], async () => {
+    await db.translations.where("paperId").equals(id).filter((r) => r.page === page).delete();
+    await db.autohl.where("paperId").equals(id).filter((r) => r.sid.startsWith(`${page}.`)).delete();
+    await db.pageStatus.where("paperId").equals(id).filter((r) => r.page === page).delete();
+    await db.jobs.delete(id);
+  });
+}
+
 /** Clears machine-generated data so a paper can be re-translated. */
 export async function resetTranslations(id: string, opts: { model?: boolean } = {}) {
   // A new epoch tells other devices to replace (not merge) this paper's translations.

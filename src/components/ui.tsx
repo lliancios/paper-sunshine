@@ -65,6 +65,7 @@ export function Button({
   disabled,
   type = "button",
   title,
+  ...rest
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -73,9 +74,12 @@ export function Button({
   disabled?: boolean;
   type?: "button" | "submit";
   title?: string;
+  /** data-* attributes (test hooks) are passed on to the button. */
+  [data: `data-${string}`]: string | boolean | undefined;
 }) {
   return (
     <button
+      {...rest}
       type={type}
       title={title}
       disabled={disabled}

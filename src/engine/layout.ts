@@ -56,10 +56,14 @@ const BOILERPLATE =
   /(This content downloaded from|All use subject to|about\.jstor\.org\/terms|JSTOR is a not-for-profit|Your use of the JSTOR archive|Accessibility support|collaborating with JSTOR|Stable URL|Linked references are available|Terms and Conditions of Use|Published by:|sci-hub|Downloaded from|For personal use only|Copyright ©|All rights reserved|Terms of Use)/i;
 
 const TABLE_CAPTION_RE = /^(table|tab\.)\s*[\dA-Z]/i;
+/** "Figure 2", "TABLE 1." with a number: safe to tell from a running header. */
+const NUMBERED_CAPTION_RE = /^(fig\.?|figure|table|tab\.|exhibit|chart)\s*\d+[A-Za-z]?[.:]?(\s|$)/i;
+/** A caption that is only its number; the title follows as a block of its own. */
+const BARE_CAPTION_RE = /^(fig\.?|figure|table|tab\.|exhibit|chart)\s*\d+[A-Za-z]?[.:]?$/i;
 const BULLET_RE = /^[•●▪■◦‣]/;
 
 /** Bumped when parsing changes; papers parsed by an older engine can be re-parsed. */
-export const ENGINE_VERSION = 4;
+export const ENGINE_VERSION = 5;
 const LETTER = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ぀-ヿ一-鿿가-힯]/g;
 
 function mode(values: [number, number][]): number {
@@ -345,6 +349,13 @@ function buildBlocks(lines: Line[], p: number, bodyFs: number, tbl: Set<Line>): 
       if (pitch < 0.5 * b.fs) continue;
       const maxPitch = b.lines.length >= 2 ? Math.max(b.pitch * 1.35, b.fs * 1.1) : b.fs * 2.3;
       if (pitch > maxPitch) continue;
+      if (!inTable && b.lines.length === 1 && pitch > 1.6 * b.fs) {
+        // Lines this far apart are one block only when they line up (double-spaced manuscripts).
+        // Two labels of a figure that merely sit above each other do not.
+        const dc = Math.abs((line.x0 + line.x1) / 2 - (b.x0 + b.x1) / 2);
+        const dl = line.x0 - b.x0;
+        if (dc > 1.5 * b.fs && (dl < -3.2 * b.fs || dl > 0.6 * b.fs)) continue;
+      }
       const ov = Math.min(line.x1, b.x1) - Math.max(line.x0, b.x0);
       if (ov < 0.25 * Math.min(line.x1 - line.x0, b.x1 - b.x0)) continue;
       if (line.x0 < b.x0 - 3 * b.fs) continue;
@@ -421,6 +432,8 @@ function classify(b: WBlock, page: RawPage, ctx: Ctx): BlockKind {
   const letters = (text.match(LETTER) ?? []).length;
   if (letters < 2 || letters < 0.4 * compact.length) return "skip";
   const inMargin = b.y1 < 0.085 * page.h || b.y0 > 0.925 * page.h;
+  // "FIGURE 1" at the very top of a page is a caption, not a running header.
+  if (inMargin && NUMBERED_CAPTION_RE.test(text)) return "caption";
   if (inMargin && text.length < 160 && b.lines.length <= 2) return "skip";
   if (BOILERPLATE.test(text) && text.length < 400) return "skip";
   if (CAPTION_RE.test(text)) return "caption";
@@ -446,6 +459,35 @@ function classify(b: WBlock, page: RawPage, ctx: Ctx): BlockKind {
   if (b.fs < ctx.bodyFs * 0.92 && words < 8 && !terminal) return "label";
   if (b.lines.length <= 2 && words <= 6 && !terminal) return "label";
   return "para";
+}
+
+/**
+ * Second look at a page once every block has a kind:
+ * - the title under a bare "FIGURE 1" belongs to the caption, so body text never flows through it;
+ * - a short "heading" that neither sits at the left edge of a text column nor is centred in one
+ *   is a label inside a figure (node names, legends): it is translated in place, centred on itself.
+ */
+function refineKinds(blocks: WBlock[], ctx: Ctx) {
+  for (const a of blocks) {
+    if (a.kind !== "caption" || !BARE_CAPTION_RE.test(a.text.trim())) continue;
+    let best: WBlock | null = null;
+    for (const b of blocks) {
+      if (b === a || b.tbl || b.kind === "skip" || b.kind === "caption" || b.lines.length > 4) continue;
+      const gap = b.y0 - a.y1;
+      if (gap < -1 || gap > 1.6 * a.fs) continue;
+      if (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) <= 0) continue;
+      if (!best || b.y0 < best.y0) best = b;
+    }
+    if (best) best.kind = "caption";
+  }
+  const lefts = blocks.filter((b) => b.kind === "para" && !b.tbl && b.lines.length >= 3).map((b) => b.x0);
+  if (!lefts.length) return;
+  for (const b of blocks) {
+    if (b.kind !== "heading" || b.centered || b.tbl || b.lines.length > 2) continue;
+    if (lefts.some((x) => Math.abs(x - b.x0) < 0.8 * ctx.bodyFs)) continue;
+    b.kind = "label";
+    b.centered = true;
+  }
 }
 
 function wordCount(text: string): number {
@@ -513,6 +555,7 @@ export function buildDocModel(pages: RawPage[], meta: { pdfTitle?: string; extra
   const pageBlocks: WBlock[][] = pageLines.map((lines, i) => {
     const blocks = buildBlocks(lines, i, bodyFs, tableLines(lines, pages[i], ctx));
     for (const b of blocks) b.kind = classify(b, pages[i], ctx);
+    refineKinds(blocks, ctx);
     return orderBlocks(blocks, pages[i].w);
   });
   markRunningHeaders(pageBlocks, pages, bodyFs);

@@ -1,6 +1,6 @@
 # Handoff: continuing Paper Sunshine in Claude Code
 
-Last updated 2026-12-25 (v0.8.1). Read `CLAUDE.md` first; it holds the invariants.
+Last updated 2026-12-26 (v0.8.2). Read `CLAUDE.md` first; it holds the invariants.
 
 ## Where things stand
 
@@ -23,6 +23,7 @@ Deployed on Vercel from `main` (every push deploys; bumping `package.json` versi
 | v0.7.1 | Motion and relief pass: one light-from-above system in `globals.css` (`--lift-*`, `--sink`, `--groove`, `--ease-*`); sentence hover is a raised strip on both sides (tinted with the highlight colour, with a short trail), new highlights sweep in, buttons/cards/rows lift and press, `Segmented` has a sliding thumb, popovers/dialogs/toasts/sheets ease in; `settings.motion` (auto / full / calm) and `prefers-reduced-motion`. |
 | v0.8.0 | PDF download (`ExportDialog`, `src/lib/exportPdf.ts`, `src/export/*`): translated layout edits the original page (text operators of translated sentences are removed from the content stream, the translation is set in place with a HarfBuzz-subset Noto Sans TC), side by side, source with marks; highlights, AI highlights, ink, notes appendix, notes-only PDF/Markdown, page ranges; scans and failed removals are painted over with the sampled paper colour; the output is re-read for leftovers and repaired; protected files are rasterised first. Translate prompts keep citations and reference entries untouched (`looksLikeReference` stops the echo retry for them). |
 | v0.8.1 | Library list shows a translated title for every entry: `translateTitles` in `src/lib/library.ts` (task `titles` of `/api/ai/json`, up to 30 per pass, once per session) fills `Paper.titleZh` for entries the guide never reached; `lookupMeta` clears `titleZh` when it corrects a title. |
+| v0.8.2 | Engine v5 (found on Humphreys & Carpenter 2018, Figure 1): `refineKinds` in `layout.ts` turns a short heading that is neither at a column's left edge nor centred into a centred `label` (figure node names, legends) and makes the title under a bare "FIGURE 1" a caption; a numbered caption in the top margin is no longer a running header; two single lines more than 1.6 em apart only join when they line up. Translate prompt: short figure/table labels are translated only (no "English（中文）"). `resetPageTranslation` + 「重新翻譯這一頁」. |
 
 ## Open items, in priority order
 
